@@ -1,6 +1,9 @@
-# 建置輸出
-bin/
-obj/
+# C# 版建置輸出
+csharp/**/bin/
+csharp/**/obj/
+
+# Rust 版建置輸出
+rust/target/
 
 # IDE
 .vs/
@@ -10,7 +13,7 @@ obj/
 # Claude Code 本機狀態
 .claude/
 
-# 診斷產物：--dump 的截圖、--probe 的硬體傾印（含本機 IP 等資訊）、錯誤紀錄
-dump*/
-probe*.txt
+# 診斷產物（放在 repo 根目錄）：--dump 的截圖、--probe 的硬體傾印（含本機 IP 等資訊）、錯誤紀錄
+/dump*/
+/probe*.txt
 osview-error.txt
