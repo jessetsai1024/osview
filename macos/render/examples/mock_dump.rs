@@ -1,0 +1,126 @@
+//! 用假資料把每一頁畫成 PNG，給還沒接上取樣層時檢查版面用。數字取自設計稿簡報（這台 Mac mini M4 的實測值）。
+//! 用法：cargo run -p osview-render --example mock_dump -- [資料夾] [寬] [高] [倍率]
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use osview_model::*;
+use osview_render::{dashboard, Dashboard};
+use skia_safe::{surfaces, EncodedImageFormat, Size};
+
+// 固定種子的亂數，曲線每次都一樣
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % 10_000) as f32 / 10_000.0
+    }
+}
+
+fn series(rng: &mut Rng, n: usize, base: f32, noise: f32, spike: f32) -> Arc<[f32]> {
+    let mut v = Vec::with_capacity(n);
+    let mut cur = base;
+    for _ in 0..n {
+        cur = cur * 0.7 + base * 0.3 + (rng.next() - 0.5) * noise;
+        let s = if rng.next() > 0.97 { spike * rng.next() } else { 0.0 };
+        v.push((cur + s).max(0.0));
+    }
+    Arc::from(v)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dir = std::path::PathBuf::from(args.first().cloned().unwrap_or_else(|| "mock-dump".into()));
+    let width: f32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1280.0);
+    let height: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(760.0);
+    let scale: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let gb = 1024u64 * 1024 * 1024;
+    let cores: Vec<CoreInfo> = (0..10).map(|i| CoreInfo { index: i, is_performance: i >= 6, cluster_index: if i >= 6 { i - 6 } else { i } }).collect();
+    let si = Arc::new(StaticInfo {
+        cpu: CpuTopology {
+            name: "Apple M4".into(), cores, p_l1d: 128 * 1024, p_l2: 16 * 1024 * 1024, e_l1d: 64 * 1024, e_l2: 4 * 1024 * 1024,
+            p_max_mhz: Some(4464.0), e_max_mhz: Some(2892.0),
+        },
+        model_name: "Mac mini".into(), model_id: "Mac16,10".into(), os_version: "27.2.1".into(),
+        memory_total: 24 * gb, gpu_cores: Some(10), gpu_max_mhz: Some(1578.0),
+    });
+    let rate = 2;
+    let n = history_length_for(rate);
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let per_core = [52.0, 39.0, 30.0, 20.0, 13.0, 8.0, 9.0, 3.0, 1.0, 1.0];
+    let mhz = [2100.0, 2080.0, 2070.0, 2060.0, 2020.0, 1970.0, 1850.0, 1980.0, 1970.0, 2310.0];
+    let mut h: HashMap<String, Arc<[f32]>> = HashMap::new();
+    for (i, u) in per_core.iter().enumerate() { h.insert(keys::cpu_core(i), series(&mut rng, n, *u, 12.0, 40.0)); }
+    h.insert(keys::CPU_TOTAL.into(), series(&mut rng, n, 18.0, 6.0, 25.0));
+    h.insert(keys::MEMORY_PERCENT.into(), series(&mut rng, n, 75.0, 0.5, 0.0));
+    h.insert(keys::MEMORY_PRESSURE.into(), series(&mut rng, n, 37.0, 0.5, 0.0));
+    h.insert(keys::disk_active(0), series(&mut rng, n, 3.0, 3.0, 30.0));
+    h.insert(keys::disk_read(0), series(&mut rng, n, 1.2e6, 1.0e6, 2.0e7));
+    h.insert(keys::disk_write(0), series(&mut rng, n, 3.4e5, 3.0e5, 8.0e6));
+    h.insert(keys::nic_recv("en0"), series(&mut rng, n, 48_000.0, 30_000.0, 400_000.0));
+    h.insert(keys::nic_send("en0"), series(&mut rng, n, 44_500.0, 30_000.0, 200_000.0));
+    h.insert(keys::GPU_USAGE.into(), series(&mut rng, n, 27.0, 8.0, 30.0));
+    h.insert(keys::GPU_RENDERER.into(), series(&mut rng, n, 27.0, 8.0, 30.0));
+    h.insert(keys::GPU_TILER.into(), series(&mut rng, n, 3.0, 2.0, 10.0));
+    h.insert(keys::GPU_FREQ.into(), series(&mut rng, n, 763.0, 120.0, 600.0));
+    h.insert(keys::GPU_MEMORY.into(), series(&mut rng, n, 0.8e9, 0.05e9, 0.0));
+    h.insert(keys::ANE_ACTIVITY.into(), series(&mut rng, n, 0.0, 0.0, 900.0));
+    h.insert(keys::POWER_SYSTEM.into(), series(&mut rng, n, 6.6, 1.0, 10.0));
+    h.insert(keys::POWER_CPU.into(), series(&mut rng, n, 2.2, 0.8, 9.0));
+    h.insert(keys::POWER_GPU.into(), series(&mut rng, n, 0.42, 0.2, 1.0));
+    h.insert(keys::TEMP_P.into(), series(&mut rng, n, 58.6, 1.5, 8.0));
+    h.insert(keys::TEMP_E.into(), series(&mut rng, n, 54.6, 1.0, 4.0));
+    h.insert(keys::TEMP_GPU.into(), series(&mut rng, n, 50.5, 0.6, 2.0));
+    h.insert(keys::FAN.into(), series(&mut rng, n, 1000.0, 0.0, 0.0));
+
+    let snap = Arc::new(Snapshot {
+        window_seconds: MAX_WINDOW_SECONDS as f64,
+        samples_per_second: rate,
+        time: Instant::now(),
+        static_info: si,
+        cpu: CpuSample {
+            total: 18.0, per_core: per_core.to_vec(), core_mhz: Some(mhz.to_vec()), p_cluster_mhz: Some(1900.0), e_cluster_mhz: Some(2060.0),
+            processes: 1041, threads: Some(5301), load_avg: [2.97, 2.87, 2.59], uptime: Duration::from_secs(3 * 86400 + 21 * 3600 + 34 * 60),
+            p_temp: Some(TempPair { avg: 58.6, max: 62.2 }), e_temp: Some(TempPair { avg: 54.6, max: 59.8 }), power_w: Some(2.2),
+        },
+        memory: MemorySample {
+            total: 24 * gb, app: (9.7 * gb as f64) as u64, wired: (3.7 * gb as f64) as u64, compressed: (4.7 * gb as f64) as u64,
+            cached_files: (4.9 * gb as f64) as u64, free: gb, swap_used: 0, swap_total: 0, pressure: MemoryPressure::Normal,
+        },
+        disks: vec![DiskSample {
+            index: 0, model: "APPLE SSD AP0512Z".into(), active: 3.0, avg_response_ms: 0.4, read_bps: 1.2e6, write_bps: 3.4e5,
+            capacity: 494_384_795_648, volume_used: Some(13_000_000_000), volume_free: Some(217_000_000_000), internal: true, temp: Some(43.8),
+        }],
+        nics: vec![NicSample {
+            key: "en0".into(), name: "乙太網路".into(), kind: NicKind::Ethernet, send_bps: 44_500.0, recv_bps: 48_000.0,
+            ipv4: Some("192.168.1.23".into()), ipv6: Some("2001:db8::1c2".into()), link_speed: 1_000_000_000, mac: "a1:b2:c3:d4:e5:f6".into(),
+        }],
+        gpu: Some(GpuSample {
+            usage: 27.0, renderer: 27.0, tiler: 3.0, memory_used: 805_076_992, memory_alloc: 4_239_343_616, mhz: Some(763.0),
+            power_w: Some(0.42), temp: Some(TempPair { avg: 50.5, max: 53.3 }),
+        }),
+        ane: Some(AneSample { interrupts_per_sec: 0.0 }),
+        power: PowerSample {
+            system_w: Some(6.6), fan_rpm: Some(1000.0), fan_min: Some(1000.0), fan_max: Some(4900.0),
+            memory_temp: Some(TempPair { avg: 44.9, max: 48.5 }), thermal: ThermalState::Nominal,
+        },
+        history: Arc::new(h),
+    });
+
+    let mut dash = Dashboard::new();
+    for page in dashboard::page_list(&snap) {
+        let mut surface = surfaces::raster_n32_premul(((width * scale) as i32, (height * scale) as i32)).unwrap();
+        let canvas = surface.canvas();
+        canvas.scale((scale, scale));
+        dash.selected = page.clone();
+        dash.draw(canvas, Size::new(width, height), Some(&snap), snap.time);
+        let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
+        let name = format!("{:?}{}.png", page.kind, page.id);
+        std::fs::write(dir.join(name), data.as_bytes()).unwrap();
+    }
+}

@@ -1,0 +1,187 @@
+//! 每秒更新一次的慢速資料：SMC 的溫度、功耗、風扇，系統熱狀態，以及處理程序與執行緒數。
+//! 由感測器執行緒讀，取樣執行緒只拿最近一份結果、不等它。
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use objc2_foundation::NSProcessInfo;
+
+use crate::smc::{Key, Smc};
+use crate::sys;
+use osview_model::{TempPair, ThermalState};
+
+/// 【職責】感測器執行緒某一次讀到的所有慢速資料；讀不到的是 None。
+#[derive(Clone, Debug)]
+pub(crate) struct SensorReadings {
+    /// 這份讀值完成的時刻。
+    pub at: Instant,
+    /// 效能核心溫度（Tp* 感測器）。
+    pub p_temp: Option<TempPair>,
+    /// 節能核心溫度（Te* 感測器）。
+    pub e_temp: Option<TempPair>,
+    /// GPU 溫度（Tg* 感測器）。
+    pub gpu_temp: Option<TempPair>,
+    /// 記憶體溫度（Tm* 感測器）。
+    pub mem_temp: Option<TempPair>,
+    /// SSD 溫度（TH0x）。
+    pub ssd_temp: Option<f32>,
+    /// 整機功耗（瓦，PSTR）。
+    pub system_w: Option<f32>,
+    /// CPU 功耗（瓦，PHPC，推測值）。
+    pub cpu_w: Option<f32>,
+    /// 風扇目前轉速（rpm）；沒有風扇時 None。
+    pub fan_rpm: Option<f32>,
+    /// 風扇最低轉速（rpm）。
+    pub fan_min: Option<f32>,
+    /// 風扇最高轉速（rpm）。
+    pub fan_max: Option<f32>,
+    /// 系統熱狀態。
+    pub thermal: ThermalState,
+    /// 處理程序數。
+    pub processes: Option<u32>,
+    /// 執行緒數。
+    pub threads: Option<u32>,
+}
+
+/// 開好的 SMC 與挑好的鍵。
+struct SmcState {
+    smc: Smc,
+    p: Vec<Key>,
+    e: Vec<Key>,
+    gpu: Vec<Key>,
+    mem: Vec<Key>,
+    ssd: Option<Key>,
+    pstr: Option<Key>,
+    phpc: Option<Key>,
+    fan: Option<(Key, Option<Key>, Option<Key>)>,
+}
+
+/// 【職責】管理 SMC 連線與最近一份慢速讀值。
+/// 【生命週期】Sampler 建一個、放在共用狀態裡。open 之後 refresh 才會讀 SMC；沒 open 時 refresh 只讀熱狀態與行程數。
+/// 【執行緒】open、refresh 通常在感測器執行緒（或 --dump 時的呼叫端）；latest、age 可從任何執行緒呼叫，
+///   不會等 refresh（兩把鎖分開）。
+pub(crate) struct SensorHub {
+    smc: Mutex<Option<SmcState>>,
+    opened: Mutex<bool>,
+    latest: Mutex<Option<Arc<SensorReadings>>>,
+}
+
+impl SensorHub {
+    /// 建立尚未開啟 SMC 的空殼。
+    pub fn new() -> SensorHub {
+        SensorHub { smc: Mutex::new(None), opened: Mutex::new(false), latest: Mutex::new(None) }
+    }
+
+    /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
+    ///   與功耗、風扇、SSD 鍵。約數十到數百毫秒。重複呼叫不做事；SMC 連不上時之後的 refresh 只是不讀 SMC。
+    pub fn open(&self) {
+        let mut opened = self.opened.lock().unwrap();
+        if *opened {
+            return;
+        }
+        *opened = true;
+        let Some(smc) = Smc::open() else { return };
+        let names = smc.keys();
+        let pick = |prefix: &str| -> Vec<Key> {
+            names
+                .iter()
+                .filter(|n| n.starts_with(prefix))
+                .filter_map(|n| smc.key(n))
+                .filter(|k| k.kind() == "flt ")
+                .filter(|k| smc.read_key(k).is_some_and(|v| (10.0..=130.0).contains(&v)))
+                .collect()
+        };
+        let (p, e, gpu, mem) = (pick("Tp"), pick("Te"), pick("Tg"), pick("Tm"));
+        let fan_count = smc.read("FNum").unwrap_or(0.0) as u32;
+        let fan = if fan_count > 0 { smc.key("F0Ac").map(|ac| (ac, smc.key("F0Mn"), smc.key("F0Mx"))) } else { None };
+        let state = SmcState {
+            ssd: smc.key("TH0x"),
+            pstr: smc.key("PSTR"),
+            phpc: smc.key("PHPC"),
+            fan,
+            p,
+            e,
+            gpu,
+            mem,
+            smc,
+        };
+        *self.smc.lock().unwrap() = Some(state);
+    }
+
+    /// 【行為】讀一次所有慢速資料並存成最新一份：SMC（已 open 且連得上時）、熱狀態、處理程序數、執行緒數。
+    pub fn refresh(&self) {
+        let (thermal, processes, threads) = (thermal_state(), sys::process_count(), sys::thread_count());
+        let mut r = SensorReadings {
+            at: Instant::now(),
+            p_temp: None,
+            e_temp: None,
+            gpu_temp: None,
+            mem_temp: None,
+            ssd_temp: None,
+            system_w: None,
+            cpu_w: None,
+            fan_rpm: None,
+            fan_min: None,
+            fan_max: None,
+            thermal,
+            processes,
+            threads,
+        };
+        if let Some(s) = self.smc.lock().unwrap().as_ref() {
+            let read = |k: &Option<Key>| k.as_ref().and_then(|k| s.smc.read_key(k)).map(|v| v as f32);
+            let pair = |keys: &[Key]| -> Option<TempPair> {
+                let vals: Vec<f32> =
+                    keys.iter().filter_map(|k| s.smc.read_key(k)).map(|v| v as f32).filter(|t| (10.0..=130.0).contains(t)).collect();
+                if vals.is_empty() {
+                    return None;
+                }
+                let max = vals.iter().copied().fold(f32::MIN, f32::max);
+                Some(TempPair { avg: vals.iter().sum::<f32>() / vals.len() as f32, max })
+            };
+            r.p_temp = pair(&s.p);
+            r.e_temp = pair(&s.e);
+            r.gpu_temp = pair(&s.gpu);
+            r.mem_temp = pair(&s.mem);
+            r.ssd_temp = read(&s.ssd).filter(|t| (1.0..=130.0).contains(t));
+            r.system_w = read(&s.pstr).filter(|w| *w >= 0.0);
+            r.cpu_w = read(&s.phpc).filter(|w| *w >= 0.0);
+            if let Some((ac, mn, mx)) = &s.fan {
+                r.fan_rpm = s.smc.read_key(ac).map(|v| v as f32);
+                r.fan_min = read(mn);
+                r.fan_max = read(mx);
+            }
+            r.at = Instant::now();
+        }
+        *self.latest.lock().unwrap() = Some(Arc::new(r));
+    }
+
+    /// 最近一份讀值；還沒 refresh 過時 None。不會等正在進行的 refresh。
+    pub fn latest(&self) -> Option<Arc<SensorReadings>> {
+        self.latest.lock().unwrap().clone()
+    }
+
+    /// 最近一份讀值有多舊；還沒 refresh 過時 None。
+    pub fn age(&self) -> Option<Duration> {
+        self.latest.lock().unwrap().as_ref().map(|r| r.at.elapsed())
+    }
+}
+
+/// NSProcessInfo.processInfo.thermalState；在自己的 autorelease pool 裡呼叫，因為感測器執行緒不是主執行緒、沒有外層 pool。
+fn thermal_state() -> ThermalState {
+    objc2::rc::autoreleasepool(|_| {
+        let s = unsafe { NSProcessInfo::processInfo().thermalState() };
+        match s.0 {
+            1 => ThermalState::Fair,
+            2 => ThermalState::Serious,
+            3 => ThermalState::Critical,
+            _ => ThermalState::Nominal,
+        }
+    })
+}
+
+// #region AI-NOTES
+// AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+// 2026-12-10 M4 Mac mini 實測：Tp 39 個、Te 16 個、Tg 18 個、Tm 3 個感測器落在 10～130 °C；PSTR 是整機（約 16 W 閒置），
+//   PHPC 推測是 CPU（閒置約 1.6 W）。PDTR 是 DC 輸入，數字跟 PSTR 對不起來，沒用。
+// 2026-12-10 SMC 只在這條執行緒讀（列鍵＋每秒約 80 次呼叫）；取樣執行緒絕不碰 SMC，否則 30 次/秒會被拖慢。
+// #endregion

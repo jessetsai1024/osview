@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>OSView 設計稿 05：終端機磷光</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1280px; height: 800px; overflow: hidden; background: #000; }
+  canvas { display: block; width: 1280px; height: 800px; }
+</style>
+</head>
+<body>
+<canvas id="scr"></canvas>
+<script>
+/*
+ * 設計稿 05「終端機磷光」。
+ * 整個畫面是一張 158×42 的字元格子：先把每一格要放的字元與亮度寫進 grid，
+ * 再一次畫到離屏畫布（磷光層），最後疊上光暈、掃描線、暗角。
+ * 框線、方塊、點字都用矩形與圓點自己畫，不靠字型，所以格子之間不會有縫。
+ */
+const W = 1280, H = 800, TITLE_H = 28;
+const CW = 8, CH = 18, COLS = 158, ROWS = 42;
+const X0 = (W - COLS * CW) / 2, Y0 = TITLE_H + Math.floor((H - TITLE_H - ROWS * CH) / 2);
+
+// 琥珀磷光的亮度階層：單色螢幕只能靠亮度分層級
+const C = {
+  bg: '#0d0702', faint: '#4a2b07', dim: '#8f540a', n: '#e2901a', hi: '#ffc35a',
+  inv: '#f3a524', invDim: '#5a3507', ink: '#140b02'
+};
+
+// ---------- 固定種子亂數 ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(20261210);
+const gauss = () => (rng() + rng() + rng() - 1.5) / 1.5;
+
+// 全機共用的「突發事件」：讓多顆核心在同一時間一起動
+const N = 120; // 60 秒、每 0.5 秒一點
+const burst = new Array(N).fill(0);
+for (let i = 0; i < N; i++) {
+  if (rng() < 0.035) {
+    const len = 2 + Math.floor(rng() * 6), mag = 10 + rng() * 28;
+    for (let k = 0; k < len && i + k < N; k++) burst[i + k] += mag * (1 - k / (len + 1));
+  }
+}
+function series(current, weight) {
+  const base = current * 0.85 + 1.5;
+  let level = base, mult = 1, spike = 0;
+  const out = [];
+  for (let i = 0; i < N; i++) {
+    if (rng() < 0.05) mult = rng() < 0.45 ? 0.35 : 1 + rng() * 0.6; // 平靜期／忙碌期
+    level += (base * mult - level) * 0.18 + gauss() * base * 0.12;
+    if (rng() < 0.025) spike = 18 + rng() * 40;
+    let v = level + gauss() * (1.2 + base * 0.22) + spike + burst[i] * weight;
+    spike *= 0.45;
+    out.push(Math.max(0, Math.min(100, v)));
+  }
+  for (let k = 0; k < 5; k++) { // 最後幾點收斂到真實的目前值
+    const t = (k + 1) / 5, idx = N - 5 + k;
+    out[idx] = out[idx] * (1 - t) + current * t;
+  }
+  return out;
+}
+const CORES = [
+  { id: 'P0', u: 9, f: 1.85, kind: 'P' }, { id: 'P1', u: 3, f: 1.98, kind: 'P' },
+  { id: 'P2', u: 1, f: 1.97, kind: 'P' }, { id: 'P3', u: 1, f: 2.31, kind: 'P' },
+  { id: 'E0', u: 52, f: 2.10, kind: 'E' }, { id: 'E1', u: 39, f: 2.06, kind: 'E' },
+  { id: 'E2', u: 30, f: 2.04, kind: 'E' }, { id: 'E3', u: 20, f: 2.08, kind: 'E' },
+  { id: 'E4', u: 13, f: 1.97, kind: 'E' }, { id: 'E5', u: 8, f: 2.01, kind: 'E' },
+];
+CORES.forEach(c => c.s = series(c.u, c.kind === 'E' ? 0.9 : 0.35));
+const total = Array.from({ length: N }, (_, i) => CORES.reduce((a, c) => a + c.s[i], 0) / CORES.length);
+function walk(n, start, end, vol) {
+  const o = []; let v = start;
+  for (let i = 0; i < n; i++) { v += (end - v) * 0.04 + gauss() * vol; o.push(v); }
+  o[n - 1] = end; return o;
+}
+const tempP = walk(22, 56.0, 58.6, 0.9), tempE = walk(22, 52.8, 54.6, 0.8);
+const power = total.slice(-40).map(t => 0.9 + t * 0.065 + Math.abs(gauss()) * 0.25);
+power[power.length - 1] = 2.2;
+
+// ---------- 字元格子 ----------
+const grid = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
+function isWide(cp) {
+  return (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6);
+}
+function sw(s) { let w = 0; for (const ch of s) w += isWide(ch.codePointAt(0)) ? 2 : 1; return w; }
+function put(c, r, s, fg = 'n', bg = null) {
+  for (const ch of s) {
+    const w = isWide(ch.codePointAt(0)) ? 2 : 1;
+    if (r >= 0 && r < ROWS && c >= 0 && c + w <= COLS) {
+      grid[r][c] = { ch, fg, bg, w };
+      if (w === 2) grid[r][c + 1] = { cont: true, bg };
+    }
+    c += w;
+  }
+  return c;
+}
+function putR(cEnd, r, s, fg, bg) { return put(cEnd - sw(s), r, s, fg, bg); }
+function rep(ch, n) { return n > 0 ? ch.repeat(n) : ''; }
+
+function box(c, r, w, h, title, right, fg = 'dim') {
+  put(c, r, '╭' + rep('─', w - 2) + '╮', fg);
+  for (let i = 1; i < h - 1; i++) { put(c, r + i, '│', fg); put(c + w - 1, r + i, '│', fg); }
+  put(c, r + h - 1, '╰' + rep('─', w - 2) + '╯', fg);
+  if (title) { put(c + 2, r, ' ', fg); const e = put(c + 3, r, title, 'hi'); put(e, r, ' ', fg); }
+  if (right) { putR(c + w - 2, r, ' ' + right + ' ', 'dim'); }
+}
+function bottomLabel(c, r, w, s, fg = 'dim') { putR(c + w - 2, r, ' ' + s + ' ', fg); }
+
+// 水平長條：整格 █，尾巴用 ▏▎▍▌▋▊▉ 補到 1/8 格精度，其餘用暗點
+function meter(c, r, width, frac, fg = 'n') {
+  const e = Math.round(Math.max(0, Math.min(1, frac)) * width * 8);
+  const full = Math.floor(e / 8), part = e % 8;
+  put(c, r, rep('█', full), fg);
+  if (part) put(c + full, r, String.fromCodePoint(0x2590 - part), fg);
+  const used = full + (part ? 1 : 0);
+  for (let i = used; i < width; i++) put(c + i, r, (i % 2 === 0) ? '·' : ' ', 'faint');
+}
+// 直立方塊圖：每格 8 階，rows 列高
+function blockChart(c, r, rows, vals, lo, hi, fgTop = 'hi', fgBody = 'n') {
+  vals.forEach((v, j) => {
+    const e = Math.round(Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * rows * 8);
+    for (let i = 0; i < rows; i++) {
+      const k = Math.max(0, Math.min(8, e - i * 8));
+      const row = r + rows - 1 - i;
+      if (k > 0) put(c + j, row, String.fromCodePoint(0x2580 + k), (e - i * 8 <= 8) ? fgTop : fgBody);
+      else if (i === 0 && j % 2 === 0) put(c + j, row, '⡀', 'faint');
+    }
+  });
+}
+function spark(c, r, vals, lo, hi, fg = 'n') {
+  vals.forEach((v, j) => {
+    const k = 1 + Math.round(Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 7);
+    put(c + j, r, String.fromCodePoint(0x2580 + k), j === vals.length - 1 ? 'hi' : fg);
+  });
+}
+// 點字曲線：每格 2×4 個點，曲線下方填暗點、頂端一格用亮色
+function brailleChart(c, r, cols, rows, vals, lo, hi) {
+  const L = [0x40, 0x04, 0x02, 0x01], R = [0x80, 0x20, 0x10, 0x08];
+  const lv = v => Math.round(Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * rows * 4);
+  for (let j = 0; j < cols; j++) {
+    const ha = lv(vals[2 * j]), hb = lv(vals[2 * j + 1]);
+    for (let i = 0; i < rows; i++) {
+      const base = i * 4, na = Math.max(0, Math.min(4, ha - base)), nb = Math.max(0, Math.min(4, hb - base));
+      let bits = 0;
+      for (let k = 0; k < na; k++) bits |= L[k];
+      for (let k = 0; k < nb; k++) bits |= R[k];
+      const row = r + rows - 1 - i;
+      const top = (ha > base && ha <= base + 4) || (hb > base && hb <= base + 4);
+      if (bits) put(c + j, row, String.fromCodePoint(0x2800 + bits), top ? 'hi' : 'dim');
+      else if ((rows - 1 - i) % 4 === 0 && j % 3 === 0) put(c + j, row, '⠁', 'faint');
+    }
+  }
+}
+
+// 5×7 點陣數字，水平放大兩倍：一個像素 = 2 格寬 × 1 格高
+const FONT = {
+  '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  '8': ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  '%': ['##...', '##..#', '...#.', '..#..', '.#...', '#..##', '...##'],
+};
+function bigText(c, r, s) {
+  let x = c;
+  for (const ch of s) {
+    const g = FONT[ch];
+    g.forEach((line, y) => [...line].forEach((p, i) => {
+      if (p === '#') {
+        put(x + i * 2 + 1, r + y + 1, '░░', 'dim'); // 位移陰影
+      }
+    }));
+    g.forEach((line, y) => [...line].forEach((p, i) => { if (p === '#') put(x + i * 2, r + y, '██', 'hi'); }));
+    x += 12;
+  }
+}
+
+// ---------- 版面 ----------
+const L = 106, RC = 107, RW = COLS - RC; // 左區寬 106，右區從第 107 欄開始
+
+// 第 0 列：狀態列
+put(0, 0, ' osview ', 'ink', 'inv');
+put(9, 0, 'Mac mini (M4) │ macOS 27.2.1 │ Apple M4 10 核 CPU │ 24 GB 統一記憶體', 'dim');
+putR(COLS, 0, '運作時間 3 天 21:34 │ 14:32:20 ', 'dim');
+
+// A：整體使用率（第 2–16 列）
+box(0, 2, L, 15, 'CPU 使用率', '最近 60 秒，每 0.5 秒一點');
+bigText(3, 4, '18%');
+put(3, 12, '整體使用率', 'hi');
+put(3, 13, '效能核心群 平均  3.5%', 'n');
+put(3, 14, '節能核心群 平均 27.0%', 'n');
+put(3, 15, '10 核 = 4 效能 + 6 節能', 'dim');
+const chC = 43, chR = 3, chCols = 60, chRows = 11;
+['50%', '', '', '', '25%', '', '', '', '', '', ' 0%'].forEach((s, i) => {
+  putR(chC - 2, chR + i, s, 'dim');
+  put(chC - 1, chR + i, s ? '┤' : '│', 'dim');
+});
+brailleChart(chC, chR, chCols, chRows, total.slice(-chCols * 2), 0, 50);
+put(chC - 1, chR + chRows, '╰' + rep('─', chCols), 'dim');
+[0, 15, 30, 45, 60].forEach(s => {
+  const col = chC + Math.round((60 - s) / 60 * (chCols - 1));
+  put(col, chR + chRows, '┴', 'dim');
+});
+put(chC - 1, chR + chRows + 1, '-60s', 'dim');
+put(chC + Math.round(chCols / 2) - 2, chR + chRows + 1, '-30s', 'dim');
+putR(chC + chCols, chR + chRows + 1, '現在', 'hi');
+put(chC + chCols - 7, chR + Math.round((1 - 18 / 50) * chRows) - 1, '◀ 18%', 'hi');
+
+// B：各核心 htop 式長條（右上）
+box(RC, 2, RW, 15, '核心', '使用率  時脈');
+put(RC + 2, 3, '效能核心 P × 4', 'dim'); putR(RC + RW - 2, 3, '上限 4.46 GHz', 'dim');
+put(RC + 2, 9, '節能核心 E × 6', 'dim'); putR(RC + RW - 2, 9, '上限 2.89 GHz', 'dim');
+function coreLine(row, core) {
+  const fg = core.u >= 40 ? 'hi' : 'n';
+  put(RC + 2, row, core.id, core.kind === 'P' ? 'hi' : 'n');
+  put(RC + 5, row, '[', 'dim');
+  meter(RC + 6, row, 26, core.u / 100, fg);
+  put(RC + 32, row, ']', 'dim');
+  putR(RC + 38, row, core.u + '%', fg);
+  putR(RC + 48, row, core.f.toFixed(2) + ' GHz', 'dim');
+}
+CORES.filter(c => c.kind === 'P').forEach((c, i) => coreLine(4 + i, c));
+CORES.filter(c => c.kind === 'E').forEach((c, i) => coreLine(10 + i, c));
+
+// C：每顆核心的歷史小圖（P 一列 4 格、E 一列 6 格）
+CORES.filter(c => c.kind === 'P').forEach((c, i) => {
+  const x = i * 27, w = 25, y = 17;
+  box(x, y, w, 8, c.id, c.u + '%');
+  blockChart(x + 1, y + 1, 6, c.s.slice(-(w - 2)), 0, 100);
+  bottomLabel(x, y + 7, w, c.f.toFixed(2) + ' GHz');
+});
+CORES.filter(c => c.kind === 'E').forEach((c, i) => {
+  const x = i * 18, w = 16, y = 25;
+  box(x, y, w, 8, c.id, c.u + '%');
+  blockChart(x + 1, y + 1, 6, c.s.slice(-(w - 2)), 0, 100);
+  bottomLabel(x, y + 7, w, c.f.toFixed(2) + ' GHz');
+});
+
+// D：時脈、溫度、功耗（右中）
+box(RC, 17, RW, 6, '時脈', '叢集平均');
+put(RC + 2, 18, '效能核心', 'n'); putR(RC + 19, 18, '1.90 GHz', 'hi');
+meter(RC + 21, 18, 18, 1.90 / 4.46); putR(RC + RW - 2, 18, '/ 4.46', 'dim');
+put(RC + 2, 19, '節能核心', 'n'); putR(RC + 19, 19, '2.06 GHz', 'hi');
+meter(RC + 21, 19, 18, 2.06 / 2.89); putR(RC + RW - 2, 19, '/ 2.89', 'dim');
+put(RC + 2, 20, 'P0–P3', 'dim'); put(RC + 9, 20, '1.85  1.98  1.97  2.31', 'n');
+put(RC + 2, 21, 'E0–E5', 'dim'); put(RC + 9, 21, '2.10  2.06  2.04  2.08  1.97  2.01', 'n');
+
+box(RC, 23, RW, 5, '溫度', '平均 / 最高');
+put(RC + 2, 24, '效能核心', 'n'); spark(RC + 12, 24, tempP, 55.5, 59.5); put(RC + 36, 24, '58.6', 'hi'); put(RC + 41, 24, '/ 62.2°C', 'dim');
+put(RC + 2, 25, '節能核心', 'n'); spark(RC + 12, 25, tempE, 51.5, 55.5); put(RC + 36, 25, '54.6', 'hi'); put(RC + 41, 25, '/ 59.8°C', 'dim');
+put(RC + 2, 26, '系統熱狀態', 'dim'); put(RC + 14, 26, ' 正常 ', 'ink', 'inv');
+
+box(RC, 28, RW, 5, '功耗', '最近 20 秒');
+put(RC + 2, 29, 'CPU', 'n'); putR(RC + 14, 29, '2.2 W', 'hi');
+meter(RC + 16, 29, 24, 2.2 / 12.6); putR(RC + RW - 2, 29, '全速 12.6', 'dim');
+blockChart(RC + 2, 30, 2, power, 0, 6, 'n', 'n');
+
+// E：設定與系統
+box(0, 33, L, 5, '設定', 'r 切換頻率  s 切換速度');
+function options(c, r, label, opts, sel, unit) {
+  let x = put(c, r, label, 'n') + 2;
+  opts.forEach(o => {
+    const s = ' ' + String(o).padStart(2, ' ') + ' ';
+    x = put(x, r, s, o === sel ? 'ink' : 'n', o === sel ? 'inv' : null) + 1;
+  });
+  put(x + 1, r, unit, 'dim');
+}
+options(3, 34, '更新頻率', [30, 20, 10, 5, 2, 1], 2, '次/秒');
+options(3, 35, '曲線速度', [30, 20, 10, 5, 4, 2, 1], 10, '倍');
+put(3, 36, '目前每秒取樣 2 次；曲線速度 10 倍時，上方大圖約涵蓋最近 60 秒', 'dim');
+
+box(RC, 33, RW, 5, '系統', '');
+put(RC + 2, 34, '處理程序', 'dim'); put(RC + 12, 34, '1041', 'hi');
+put(RC + 20, 34, '執行緒', 'dim'); put(RC + 28, 34, '5301', 'hi');
+put(RC + 2, 35, '平均負載', 'dim'); put(RC + 12, 35, '2.97  2.87  2.59', 'hi');
+put(RC + 31, 35, '1 / 5 / 15 分', 'dim');
+put(RC + 2, 36, '運作時間', 'dim'); put(RC + 12, 36, '3 天 21:34', 'hi');
+
+// 提示列與游標
+put(1, 39, '›', 'hi');
+put(3, 39, '節能核心扛了 92% 的負載，效能核心幾乎閒置（P0 最忙也只有 9%）。', 'n');
+put(1, 40, 'osview:cpu$', 'dim'); put(13, 40, '█', 'hi');
+
+// 第 41 列：htop 式功能鍵列 = 7 頁導覽
+const PAGES = ['CPU', '記憶體', '磁碟', '網路', 'GPU', 'Neural Engine', '功耗與散熱'];
+let fx = 0;
+PAGES.forEach((p, i) => {
+  fx = put(fx, 41, 'F' + (i + 1), i === 0 ? 'hi' : 'n');
+  const label = p + ' ';
+  fx = put(fx, 41, label + rep(' ', Math.max(0, 8 - sw(label))), i === 0 ? 'ink' : 'n', i === 0 ? 'inv' : 'invDim');
+});
+putR(COLS, 41, 'q 離開 ', 'dim');
+
+// ---------- 繪製 ----------
+const dpr = window.devicePixelRatio || 1;
+const scr = document.getElementById('scr');
+scr.width = W * dpr; scr.height = H * dpr;
+const ctx = scr.getContext('2d'); ctx.scale(dpr, dpr);
+const phos = document.createElement('canvas');
+phos.width = W * dpr; phos.height = H * dpr;
+const p = phos.getContext('2d'); p.scale(dpr, dpr);
+
+const MONO = '13px "SF Mono", Menlo, monospace', CJK = '13px "PingFang TC", sans-serif';
+const BOX = { '─': [0, 0, 1, 1], '│': [1, 1, 0, 0], '┤': [1, 1, 1, 0], '├': [1, 1, 0, 1], '┴': [1, 0, 1, 1], '┬': [0, 1, 1, 1], '┼': [1, 1, 1, 1] };
+const ROUND = { '╭': [0, 1, 0, 1], '╮': [0, 1, 1, 0], '╰': [1, 0, 0, 1], '╯': [1, 0, 1, 0] };
+
+function proc(ch, x, y) {
+  const cp = ch.codePointAt(0), lx = x + 3, ly = y + 8;
+  if (BOX[ch]) {
+    const [u, d, l, r] = BOX[ch];
+    if (u) p.fillRect(lx, y, 1, 9);
+    if (d) p.fillRect(lx, ly, 1, CH - 8);
+    if (l) p.fillRect(x, ly, 4, 1);
+    if (r) p.fillRect(lx, ly, CW - 3, 1);
+    return true;
+  }
+  if (ROUND[ch]) {
+    const [u, d, l, r] = ROUND[ch], cx = lx + 0.5, cy = ly + 0.5, rad = 4;
+    p.lineWidth = 1; p.beginPath();
+    p.moveTo(cx, u ? y : y + CH);
+    p.arcTo(cx, cy, l ? x : x + CW, cy, rad);
+    p.lineTo(l ? x : x + CW, cy);
+    p.stroke();
+    return true;
+  }
+  if (cp >= 0x2581 && cp <= 0x2588) { const h = CH * (cp - 0x2580) / 8; p.fillRect(x, y + CH - h, CW, h); return true; }
+  if (cp >= 0x2589 && cp <= 0x258f) { p.fillRect(x, y, CW * (0x2590 - cp) / 8, CH); return true; }
+  if (cp >= 0x2591 && cp <= 0x2593) {
+    // 網點陰影：每 2px 一點，密度隨字元變
+    const step = cp === 0x2591 ? 3 : 2;
+    for (let yy = 0; yy < CH; yy += step) for (let xx = (yy / step) % 2; xx < CW; xx += step) p.fillRect(x + xx, y + yy, 1, 1);
+    return true;
+  }
+  if (cp > 0x2800 && cp <= 0x28ff) {
+    const b = cp - 0x2800;
+    const pos = [[0, 0, 0x01], [0, 1, 0x02], [0, 2, 0x04], [1, 0, 0x08], [1, 1, 0x10], [1, 2, 0x20], [0, 3, 0x40], [1, 3, 0x80]];
+    for (const [cx, cy, m] of pos) if (b & m) { p.beginPath(); p.arc(x + 2 + cx * 4, y + 2.6 + cy * 4.25, 1.15, 0, Math.PI * 2); p.fill(); }
+    return true;
+  }
+  return false;
+}
+
+p.textBaseline = 'middle';
+// 先鋪所有反白底色，再畫字：不然中文字右半格會被下一格的底色蓋掉
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+  const cell = grid[r][c];
+  if (cell && cell.bg) { p.fillStyle = C[cell.bg]; p.fillRect(X0 + c * CW, Y0 + r * CH, CW, CH); }
+}
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+  const cell = grid[r][c]; if (!cell) continue;
+  const x = X0 + c * CW, y = Y0 + r * CH;
+  if (cell.cont || cell.ch === ' ') continue;
+  p.fillStyle = p.strokeStyle = C[cell.fg];
+  if (proc(cell.ch, x, y)) continue;
+  p.font = cell.w === 2 ? CJK : MONO;
+  const mw = p.measureText(cell.ch).width;
+  p.fillText(cell.ch, x + (CW * cell.w - mw) / 2, y + CH / 2 + 1);
+}
+
+// 背景：中央略亮的玻璃
+const g0 = ctx.createRadialGradient(W / 2, H / 2, 80, W / 2, H / 2, 820);
+g0.addColorStop(0, '#1a0f04'); g0.addColorStop(1, '#070401');
+ctx.fillStyle = g0; ctx.fillRect(0, 0, W, H);
+// 光暈：大範圍柔光 + 貼字的小光暈 + 原圖
+ctx.save();
+ctx.globalCompositeOperation = 'lighter';
+ctx.filter = 'blur(14px)'; ctx.globalAlpha = 0.26; ctx.drawImage(phos, 0, 0, W, H);
+ctx.filter = 'blur(2.5px)'; ctx.globalAlpha = 0.32; ctx.drawImage(phos, 0, 0, W, H);
+ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(phos, 0, 0, W, H);
+ctx.restore();
+// 掃描線
+ctx.fillStyle = 'rgba(0,0,0,0.30)';
+for (let y = TITLE_H; y < H; y += 3) ctx.fillRect(0, y, W, 1);
+// 慢慢往下捲的更新帶
+const band = ctx.createLinearGradient(0, 470, 0, 560);
+band.addColorStop(0, 'rgba(255,190,90,0)'); band.addColorStop(0.5, 'rgba(255,190,90,0.035)'); band.addColorStop(1, 'rgba(255,190,90,0)');
+ctx.fillStyle = band; ctx.fillRect(0, 470, W, 90);
+// 暗角
+const vg = ctx.createRadialGradient(W / 2, H / 2 + 14, 420, W / 2, H / 2 + 14, 860);
+vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.62)');
+ctx.fillStyle = vg; ctx.fillRect(0, TITLE_H, W, H - TITLE_H);
+// 玻璃反光
+const gl = ctx.createLinearGradient(0, TITLE_H, 520, 420);
+gl.addColorStop(0, 'rgba(255,230,190,0.045)'); gl.addColorStop(1, 'rgba(255,230,190,0)');
+ctx.fillStyle = gl; ctx.fillRect(0, TITLE_H, W, H - TITLE_H);
+
+// 視窗標題列（Mac 原生的部分，不受磷光效果影響）
+const tb = ctx.createLinearGradient(0, 0, 0, TITLE_H);
+tb.addColorStop(0, '#221810'); tb.addColorStop(1, '#17100a');
+ctx.fillStyle = tb; ctx.fillRect(0, 0, W, TITLE_H);
+ctx.fillStyle = '#000'; ctx.fillRect(0, TITLE_H - 1, W, 1);
+[['#ff5f57', 20], ['#febc2e', 40], ['#28c840', 60]].forEach(([col, x]) => {
+  ctx.beginPath(); ctx.arc(x, TITLE_H / 2, 6, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+});
+ctx.font = '13px -apple-system, "PingFang TC", sans-serif';
+ctx.fillStyle = '#9c8366'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+ctx.fillText('osview — CPU — 158×42', W / 2, TITLE_H / 2 + 1);
+</script>
+</body>
+</html>
+<!-- #region AI-NOTES
+AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+2026-12-10 框線、方塊（▁–█、▏–▉）、網點（░▒▓）、點字（⠁–⣿）都在 proc() 用矩形與圓點畫，不交給字型：
+  字型的框線字在 18px 列高會斷開，自己畫才無縫。新增別的框線字元要補進 BOX/ROUND 表，否則會掉回字型。
+2026-12-10 中文字在 put() 佔兩格（isWide），排版用 sw() 算寬度；手寫欄位位置時要用寬度不是字數。
+2026-12-10 光暈靠 ctx.filter='blur()' 疊兩次離屏畫布；Chrome 無頭截圖有效，Safari 舊版不支援 ctx.filter。
+#endregion -->

@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>OSView 瑞士極簡</title>
+<style>
+  /* 本機系統字型檔（不連網）：讓 Chrome 也能用到 SF Mono 的細字重；找不到時退回 Menlo */
+  @font-face { font-family: "SF Mono"; src: url("file:///System/Library/Fonts/SFNSMono.ttf"); font-weight: 100 900; }
+  :root {
+    --paper: #F6F6F3;
+    --ink: #161616;
+    --gray: #6B6B68;
+    --soft: #9A9A96;
+    --rule: #D6D6D1;
+    --band: #E7E7E2;
+    --red: #E30613;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+    --cjk: "PingFang TC", -apple-system, sans-serif;
+  }
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #DADAD5; }
+  .win {
+    position: relative; width: 1280px; height: 800px; overflow: hidden;
+    background: var(--paper); color: var(--ink); font-family: var(--cjk);
+  }
+  .abs { position: absolute; }
+  .lights { left: 18px; top: 16px; display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #FF5F57; }
+  .lights i:nth-child(2) { background: #FEBC2E; }
+  .lights i:nth-child(3) { background: #28C840; }
+
+  /* 導覽：12 欄網格，欄寬 84、欄距 16、左右邊界 48 */
+  .nav a {
+    position: absolute; top: 58px; font-size: 13px; color: var(--gray); text-decoration: none; white-space: nowrap;
+    padding-bottom: 12px;
+  }
+  .nav a.on { color: var(--ink); font-weight: 600; }
+  .nav a.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--red); }
+  .hair { position: absolute; left: 48px; right: 48px; height: 1px; background: var(--ink); }
+  .hair.lt { background: var(--rule); }
+  .mach { right: 48px; top: 58px; font-size: 13px; color: var(--gray); text-align: right; white-space: nowrap; }
+  .mach .num { font-family: var(--mono); color: var(--ink); }
+
+  .lbl { font-size: 12px; color: var(--gray); white-space: nowrap; }
+  .num { font-family: var(--mono); }
+
+  .hero { left: 48px; top: 112px; }
+  .hero .giant {
+    position: absolute; left: -12px; top: 10px; font-family: var(--mono); font-weight: 200;
+    font-size: 236px; line-height: 236px; letter-spacing: -14px; white-space: nowrap;
+  }
+  .hero .pct { position: absolute; left: 286px; top: 46px; font-family: var(--mono); font-weight: 300; font-size: 44px; line-height: 44px; }
+  .hero .sub { position: absolute; left: 0; top: 234px; width: 440px; font-size: 13px; line-height: 21px; color: var(--gray); }
+  .hero .sub b { color: var(--ink); font-weight: 600; }
+
+  .core { width: 84px; }
+  .core .id { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+  .core .v { font-family: var(--mono); font-weight: 300; font-size: 40px; line-height: 40px; margin-top: 10px; letter-spacing: -1px; }
+  .core .v small { font-size: 14px; letter-spacing: 0; margin-left: 2px; color: var(--gray); }
+  .core svg { display: block; margin-top: 12px; }
+  .core .clk { font-family: var(--mono); font-size: 11px; color: var(--gray); margin-top: 8px; }
+
+  .grp { font-size: 12px; font-weight: 600; }
+  .grp span { font-weight: 400; color: var(--gray); margin-left: 8px; }
+  .grp span b { font-weight: 400; }
+
+  .fact .lbl { display: block; }
+  .fact .val { font-family: var(--mono); font-weight: 300; font-size: 30px; line-height: 30px; margin-top: 12px; letter-spacing: -0.5px; white-space: nowrap; }
+  .fact .val small { font-size: 13px; color: var(--gray); margin-left: 3px; letter-spacing: 0; }
+  .fact .note { font-size: 11px; color: var(--gray); margin-top: 9px; white-space: nowrap; }
+  .fact .note .num { color: var(--ink); }
+
+  .opt { display: flex; align-items: center; gap: 2px; font-size: 12px; }
+  .opt .lbl { margin-right: 12px; color: var(--ink); }
+  .opt span.n { font-family: var(--mono); font-size: 12px; color: var(--gray); width: 26px; height: 22px; line-height: 22px; text-align: center; }
+  .opt span.n.on { background: var(--red); color: #fff; font-weight: 600; }
+  .opt .u { margin-left: 8px; color: var(--gray); }
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <div class="abs lights"><i></i><i></i><i></i></div>
+
+  <nav class="nav">
+    <a class="on" style="left:48px">CPU</a>
+    <a style="left:148px">記憶體</a>
+    <a style="left:248px">磁碟</a>
+    <a style="left:348px">網路</a>
+    <a style="left:448px">GPU</a>
+    <a style="left:548px">Neural Engine</a>
+    <a style="left:748px">功耗與散熱</a>
+  </nav>
+  <div class="abs mach">Mac mini（M4）　已運作 <span class="num">3 天 21:34</span></div>
+  <div class="hair" style="top:88px"></div>
+
+  <!-- 主視覺：整體使用率 -->
+  <div class="abs hero">
+    <div class="lbl">CPU 整體使用率</div>
+    <div class="giant">18</div>
+    <div class="pct">%</div>
+    <div class="sub"><b>Apple M4，10 核心。</b>4 顆效能核心、6 顆節能核心。<br>CPU 功耗 <span class="num">2.2</span> W，全速時約 <span class="num">12.6</span> W。</div>
+  </div>
+  <div class="abs lbl" style="left:548px; top:112px">過去 60 秒的整體使用率，灰帶是十顆核心的高低範圍</div>
+  <svg class="abs" id="main" style="left:548px; top:140px" width="684" height="236"></svg>
+
+  <!-- 各核心 -->
+  <div class="hair" style="top:404px"></div>
+  <div class="abs grp" style="left:48px; top:418px">效能核心<span>平均 <b class="num">1.90</b> GHz，上限 <b class="num">4.46</b></span></div>
+  <div class="abs grp" style="left:448px; top:418px">節能核心<span>平均 <b class="num">2.06</b> GHz，上限 <b class="num">2.89</b></span></div>
+  <div id="cores"></div>
+  <div class="abs lbl" style="left:1048px; top:458px; width:184px; white-space:normal; line-height:19px">每張小圖是一顆核心過去 60 秒的使用率，高度 0 到 100%，紅點是現在。<br><br>小圖下方是各核心目前時脈。</div>
+  <div class="hair lt" style="top:404px; left:432px; right:auto; width:1px; height:204px"></div>
+
+  <!-- 底部數字列 -->
+  <div class="hair" style="top:628px"></div>
+  <div class="abs fact" style="left:48px; top:644px"><span class="lbl">效能核心溫度</span><div class="val">58.6<small>°C</small></div><div class="note">最高 <span class="num">62.2</span> °C</div></div>
+  <div class="abs fact" style="left:248px; top:644px"><span class="lbl">節能核心溫度</span><div class="val">54.6<small>°C</small></div><div class="note">最高 <span class="num">59.8</span> °C</div></div>
+  <div class="abs fact" style="left:448px; top:644px"><span class="lbl">處理程序</span><div class="val">1041</div><div class="note">執行緒 <span class="num">5301</span></div></div>
+  <div class="abs fact" style="left:648px; top:644px"><span class="lbl">平均負載</span><div class="val">2.97</div><div class="note">5 分 <span class="num">2.87</span>　15 分 <span class="num">2.59</span></div></div>
+
+  <!-- 設定 -->
+  <div class="abs opt" style="left:848px; top:646px">
+    <span class="lbl">更新頻率</span>
+    <span class="n">30</span><span class="n">20</span><span class="n">10</span><span class="n">5</span><span class="n on">2</span><span class="n">1</span>
+    <span class="u">次/秒</span>
+  </div>
+  <div class="abs opt" style="left:848px; top:688px">
+    <span class="lbl">曲線速度</span>
+    <span class="n">30</span><span class="n">20</span><span class="n on">10</span><span class="n">5</span><span class="n">4</span><span class="n">2</span><span class="n">1</span>
+    <span class="u">倍</span>
+  </div>
+  <div class="hair lt" style="top:760px"></div>
+  <div class="abs lbl" style="left:48px; top:772px">24 GB 統一記憶體　macOS 27.2.1</div>
+</div>
+
+<script>
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(8080);
+const gauss = () => { let u = 0; while (!u) u = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd()); };
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const N = 120;
+const bump = (i, c, w) => Math.exp(-(((i - c) / w) ** 2));
+function endAt(s, target, span = 12) {
+  const d = target - s[N - 1];
+  for (let k = 0; k < span; k++) { const t = (k + 1) / span; s[N - span + k] += d * t * t * (3 - 2 * t); }
+  s[N - 1] = target; return s.map(v => clamp(v, 0, 100));
+}
+
+const cores = [
+  ["P0", 9, "1.85"], ["P1", 3, "1.98"], ["P2", 1, "1.97"], ["P3", 1, "2.31"],
+  ["E0", 52, "2.10"], ["E1", 39, "2.04"], ["E2", 30, "1.97"], ["E3", 20, "2.06"], ["E4", 13, "2.01"], ["E5", 8, "2.08"],
+].map(([id, cur, clk], ci) => {
+  const P = id[0] === "P";
+  let x = cur, drift = 1;
+  const s = Array.from({ length: N }, (_, i) => {
+    drift = clamp(drift + gauss() * 0.05, 0.5, 1.5);
+    const calm = i > 52 && i < 70 ? 0.3 : 1;
+    x += (Math.max(cur * drift, 1) * calm - x) * 0.3 + gauss() * (0.6 + cur * 0.09) * calm;
+    if (calm === 1 && rnd() < 0.01 + cur * 0.0005) x += 8 + rnd() * (14 + cur * 0.5);
+    let v = x + (P ? 70 - ci * 8 : 52 - (ci - 4) * 5) * (i >= 34 ? Math.exp(-(i - 34) / 7) : bump(i, 34, 1.5)) * (0.85 + rnd() * 0.3);
+    if (id === "E0") v += 48 * clamp((i - 76) / 3, 0, 1) * clamp((108 - i) / 4, 0, 1);
+    if (id === "P3") v += 60 * bump(i, 95, 1.5);
+    return clamp(v, 0, 100);
+  });
+  return { id, cur, clk, P, s: endAt(s, cur) };
+});
+const overall = Array.from({ length: N }, (_, i) => cores.reduce((a, c) => a + c.s[i], 0) / cores.length);
+overall[N - 1] = 18;
+const lo = Array.from({ length: N }, (_, i) => Math.min(...cores.map(c => c.s[i])));
+const hi = Array.from({ length: N }, (_, i) => Math.max(...cores.map(c => c.s[i])));
+
+const NS = "http://www.w3.org/2000/svg";
+function el(parent, tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  parent.appendChild(e); return e;
+}
+// 用三次曲線把折線修成順滑的細線
+function smoothPath(pts) {
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) {
+    const p0 = pts[Math.max(0, i - 2)], p1 = pts[i - 1], p2 = pts[i], p3 = pts[Math.min(pts.length - 1, i + 1)];
+    const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+// ---------- 主圖 ----------
+(function () {
+  const svg = document.getElementById("main");
+  const W = 684, PW = 640, top = 8, PH = 196; // 圖區寬、高；右側留給刻度
+  const X = i => i / (N - 1) * PW, Y = v => top + PH - v / 100 * PH;
+  [0, 25, 50, 75, 100].forEach(v => {
+    const y = Math.round(Y(v)) + 0.5;
+    el(svg, "line", { x1: 0, x2: PW, y1: y, y2: y, stroke: v === 0 ? "#161616" : "#D6D6D1", "stroke-width": 1 });
+    el(svg, "text", { x: W, y: y + 4, "text-anchor": "end", "font-family": '"SF Mono", ui-monospace, Menlo, monospace', "font-size": 11, fill: "#6B6B68" }, v);
+  });
+  const band = hi.map((v, i) => [X(i), Y(v)]).concat(lo.map((v, i) => [X(i), Y(v)]).reverse());
+  el(svg, "path", { d: "M" + band.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join("L") + "Z", fill: "#E7E7E2" });
+  el(svg, "path", { d: smoothPath(overall.map((v, i) => [X(i), Y(v)])), fill: "none", stroke: "#161616", "stroke-width": 1.25 });
+  const ex = X(N - 1), ey = Y(18);
+  el(svg, "circle", { cx: ex, cy: ey, r: 3.5, fill: "#E30613" });
+  ["60 秒前", "45", "30", "15", "現在"].forEach((s, k) => {
+    const x = PW * k / 4;
+    el(svg, "line", { x1: Math.round(x) + 0.5, x2: Math.round(x) + 0.5, y1: top + PH, y2: top + PH + 5, stroke: "#161616" });
+    el(svg, "text", { x, y: top + PH + 22, "text-anchor": k === 0 ? "start" : k === 4 ? "end" : "middle",
+      "font-family": k === 0 || k === 4 ? '"PingFang TC", sans-serif' : '"SF Mono", Menlo, monospace', "font-size": 11, fill: k === 4 ? "#E30613" : "#6B6B68" }, s);
+  });
+})();
+
+// ---------- 各核心小圖 ----------
+(function () {
+  const box = document.getElementById("cores");
+  cores.forEach((c, k) => {
+    const left = 48 + 100 * k + (c.P ? 0 : 0);
+    const d = document.createElement("div");
+    d.className = "abs core"; d.style.left = left + "px"; d.style.top = "450px";
+    d.innerHTML = `<div class="id">${c.id}</div><div class="v">${c.cur}<small>%</small></div>`;
+    const svg = document.createElementNS(NS, "svg"); svg.setAttribute("width", 84); svg.setAttribute("height", 52);
+    const H = 48, X = i => i / (N - 1) * 80, Y = v => 2 + H - v / 100 * H;
+    el(svg, "line", { x1: 0, x2: 84, y1: Math.round(Y(0)) + 0.5, y2: Math.round(Y(0)) + 0.5, stroke: "#D6D6D1" });
+    el(svg, "path", { d: smoothPath(c.s.map((v, i) => [X(i), Y(v)])), fill: "none", stroke: "#161616", "stroke-width": 1 });
+    el(svg, "circle", { cx: X(N - 1), cy: Y(c.cur), r: 2.5, fill: "#E30613" });
+    d.appendChild(svg);
+    d.insertAdjacentHTML("beforeend", `<div class="clk">${c.clk} GHz</div>`);
+    box.appendChild(d);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>OSView：Bento 小工具牆</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1280px; height: 800px; overflow: hidden; background: #000; }
+  * { box-sizing: border-box; }
+  :root {
+    --mono: "SF Mono", Menlo, monospace;
+    --zh: "PingFang TC", -apple-system, sans-serif;
+    --text: #1d1d1f;
+    --sub: #6e6e73;
+    --faint: #a1a1a6;
+    --cpu: #ff7a1a;
+    --cpu2: #ff2d6f;
+    --mem: #0a84ff;
+    --gpu: #a64dff;
+    --rx: #00b7c7;
+    --tx: #ff8a00;
+    --read: #5e5ce6;
+    --write: #ff375f;
+    --ok: #28b14c;
+  }
+  .win {
+    position: relative; width: 1280px; height: 800px; overflow: hidden; border-radius: 12px;
+    font-family: var(--zh); color: var(--text);
+    background:
+      radial-gradient(600px 420px at 8% 0%, #d4dcff 0%, rgba(212, 220, 255, 0) 70%),
+      radial-gradient(700px 500px at 100% 100%, #ffd9e6 0%, rgba(255, 217, 230, 0) 70%),
+      radial-gradient(600px 500px at 70% 10%, #d8f3ff 0%, rgba(216, 243, 255, 0) 70%),
+      #eceef4;
+  }
+
+  /* 標題列 */
+  .titlebar { position: absolute; left: 0; top: 0; width: 1280px; height: 54px; display: flex; align-items: center; padding: 0 16px; }
+  .lights { display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.15); }
+  .lights i:nth-child(1) { background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .title { margin-left: 20px; display: flex; align-items: baseline; gap: 10px; }
+  .title b { font: 700 17px -apple-system, sans-serif; letter-spacing: -0.2px; }
+  .title span { font-size: 12px; color: var(--sub); }
+  .hint { margin-left: 22px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--sub); }
+  .hint svg { flex: none; }
+  .settings { margin-left: auto; display: flex; gap: 14px; align-items: center; }
+  .seg { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--sub); }
+  .seg .opts { display: flex; padding: 2px; border-radius: 8px; background: rgba(120, 120, 135, 0.16); }
+  .seg .opts span { min-width: 24px; text-align: center; height: 22px; line-height: 22px; border-radius: 6px; font: 12px var(--mono); color: #3a3a3c; }
+  .seg .opts span.on { background: #fff; color: #000; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.06); }
+
+  /* bento 方格 */
+  .grid {
+    position: absolute; left: 16px; top: 54px; display: grid;
+    grid-template-columns: repeat(6, 198px); grid-template-rows: repeat(4, 174px); gap: 12px;
+  }
+  .tile {
+    position: relative; border-radius: 22px; background: #fff; overflow: hidden;
+    box-shadow: 0 1px 2px rgba(30, 30, 60, 0.06), 0 8px 24px rgba(30, 30, 60, 0.06);
+  }
+  .tile .hd { position: absolute; left: 20px; top: 16px; right: 56px; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+  .tile .hd b { font-size: 15px; font-weight: 600; }
+  .tile .hd span { font-size: 11.5px; color: var(--sub); }
+  /* 展開鈕：每塊右上角都有，表示點下去會展開成詳細頁 */
+  .exp {
+    position: absolute; right: 14px; top: 12px; width: 28px; height: 28px; border-radius: 14px;
+    background: rgba(120, 120, 135, 0.12); display: flex; align-items: center; justify-content: center;
+  }
+  .exp svg { display: block; }
+  .mono { font-family: var(--mono); }
+  .k { font-size: 11.5px; color: var(--sub); }
+  .v { font: 600 15px var(--mono); }
+  .v small { font-size: 11px; font-weight: 400; color: var(--sub); }
+
+  /* CPU：最大的黑色方塊 */
+  .cpu { grid-column: 1 / 4; grid-row: 1 / 4; background: #000; color: #f5f5f7; border-radius: 30px; }
+  .cpu .hd { left: 26px; top: 22px; }
+  .cpu .hd b { font-size: 18px; }
+  .cpu .hd span { color: #98989d; }
+  .cpu .exp { right: 20px; top: 18px; background: rgba(255, 255, 255, 0.14); }
+  .cpu .hero { position: absolute; left: 26px; top: 58px; display: flex; align-items: flex-end; gap: 16px; }
+  .cpu .hero .n {
+    font: 700 92px/0.9 var(--mono); letter-spacing: -4px;
+    background: linear-gradient(180deg, #ffc46b, #ff7a1a 55%, #ff2d6f);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .cpu .hero .n span { font-size: 46px; letter-spacing: 0; }
+  .cpu .hero .l { padding-bottom: 8px; font-size: 13px; color: #98989d; line-height: 1.5; }
+  .cpu .clus { position: absolute; right: 26px; top: 66px; display: grid; grid-template-columns: auto auto auto; column-gap: 14px; row-gap: 8px; align-items: baseline; }
+  .cpu .clus .k { color: #98989d; }
+  .cpu .clus .v { color: #f5f5f7; }
+  .cpu .clus .v small { color: #8e8e93; }
+  .cpu .clus .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 6px; }
+  .cpu svg.main { position: absolute; left: 26px; top: 170px; }
+  .cpu .cores { position: absolute; left: 26px; top: 340px; width: 566px; display: flex; gap: 6px; }
+  .core { flex: 1; height: 104px; border-radius: 12px; background: #1c1c1e; position: relative; }
+  .core .id { position: absolute; left: 8px; top: 7px; font: 600 11px var(--mono); }
+  .core .p { position: absolute; left: 8px; top: 22px; font: 600 17px var(--mono); color: #f5f5f7; }
+  .core .p small { font-size: 10px; color: #8e8e93; }
+  .core svg { position: absolute; left: 0; top: 48px; }
+  .cpu .ghz { position: absolute; right: 26px; top: 322px; font: 10px var(--mono); color: #636366; }
+  .core .c { position: absolute; left: 8px; bottom: 6px; font: 10px var(--mono); color: #8e8e93; }
+  .cpu .foot { position: absolute; left: 26px; right: 26px; bottom: 22px; display: flex; justify-content: space-between; border-top: 1px solid #2c2c2e; padding-top: 14px; }
+  .cpu .foot .k { color: #98989d; }
+  .cpu .foot .v { margin-top: 4px; font-size: 18px; color: #f5f5f7; }
+  .cpu .foot .v small { color: #8e8e93; font-size: 12px; }
+
+  /* 記憶體 */
+  .mem { grid-column: 4 / 6; grid-row: 1 / 3; border-radius: 26px; }
+  .mem .big { position: absolute; left: 20px; top: 48px; font: 700 50px/1 var(--mono); letter-spacing: -2px; }
+  .mem .big small { font-size: 20px; color: var(--sub); letter-spacing: 0; font-weight: 500; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+  .pill i { width: 8px; height: 8px; border-radius: 4px; display: block; }
+  .pill.ok { background: rgba(40, 177, 76, 0.12); color: #1d8a3a; }
+  .pill.ok i { background: var(--ok); }
+  .mem .pill { position: absolute; right: 20px; top: 60px; }
+  .mem .lvl { position: absolute; right: 20px; top: 90px; font-size: 11px; color: var(--sub); }
+  .mem svg.pr { position: absolute; left: 20px; top: 116px; }
+  .mem .stack { position: absolute; left: 20px; top: 228px; width: 368px; height: 14px; border-radius: 7px; overflow: hidden; display: flex; gap: 2px; }
+  .mem .stack i { display: block; height: 100%; }
+  .mem .leg { position: absolute; left: 20px; top: 254px; width: 368px; display: grid; grid-template-columns: 1fr 1fr; row-gap: 10px; column-gap: 18px; }
+  .mem .leg div { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--sub); }
+  .mem .leg div span:first-child::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; background: var(--c); }
+  .mem .leg .v { font-size: 13px; color: var(--text); }
+
+  /* GPU：直長條 */
+  .gpu { grid-column: 6 / 7; grid-row: 1 / 4; border-radius: 26px; }
+  .gpu .hd { right: 48px; }
+  .gpu .ring { position: absolute; left: 24px; top: 50px; }
+  .gpu .ringtxt { position: absolute; left: 24px; top: 50px; width: 150px; height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .gpu .ringtxt b { font: 700 40px/1 var(--mono); letter-spacing: -1px; }
+  .gpu .ringtxt b small { font-size: 18px; }
+  .gpu .ringtxt span { margin-top: 4px; font-size: 11px; color: var(--sub); }
+  .gpu .rows { position: absolute; left: 20px; right: 20px; top: 216px; display: flex; flex-direction: column; gap: 11px; }
+  .gpu .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .bar { height: 6px; border-radius: 3px; background: rgba(120, 120, 135, 0.14); position: relative; margin-top: 5px; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+  .gpu svg.spark { position: absolute; left: 0; bottom: 0; }
+
+  /* 網路（停在滑鼠下的狀態） */
+  .net { grid-column: 4 / 6; grid-row: 3 / 4; border-radius: 22px; transform: scale(1.015);
+    box-shadow: 0 0 0 2px var(--mem), 0 14px 34px rgba(10, 80, 200, 0.2); }
+  .net .exp { background: var(--mem); }
+  .net .open { position: absolute; right: 50px; top: 14px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--mem); color: #fff; font-size: 12px; line-height: 24px; font-weight: 600; }
+  .net .vals { position: absolute; left: 20px; top: 48px; display: flex; gap: 26px; }
+  .net .vals .v { font-size: 22px; }
+  .net svg.dual { position: absolute; left: 0; bottom: 0; }
+
+  /* 功耗與散熱：橘色方塊 */
+  .pwr { grid-column: 1 / 3; grid-row: 4 / 5; color: #fff; background: linear-gradient(135deg, #ffae3d 0%, #ff7a1a 55%, #ff4d4d 100%); }
+  .pwr .hd span, .pwr .k { color: rgba(255, 255, 255, 0.82); }
+  .pwr .exp { background: rgba(255, 255, 255, 0.25); }
+  .pwr .big { position: absolute; left: 20px; top: 44px; font: 700 46px/1 var(--mono); letter-spacing: -2px; }
+  .pwr .big small { font-size: 20px; letter-spacing: 0; }
+  .pwr .full { position: absolute; left: 20px; top: 94px; font-size: 11.5px; color: rgba(255, 255, 255, 0.85); }
+  .pwr .side { position: absolute; left: 196px; right: 20px; top: 50px; display: flex; flex-direction: column; gap: 9px; }
+  .pwr .side .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .pwr .side .v small { color: rgba(255, 255, 255, 0.8); }
+  .pwr .bar { background: rgba(255, 255, 255, 0.28); margin-top: 4px; }
+  .pwr .bar i { background: #fff; }
+  .pwr .pill { background: rgba(255, 255, 255, 0.95); color: #1d8a3a; height: 20px; font-size: 11px; }
+  .pwr .pill i { background: var(--ok); }
+  .pwr svg.spark { position: absolute; left: 0; bottom: 0; }
+
+  /* Neural Engine：深靛色小方塊 */
+  .ane { grid-column: 3 / 4; grid-row: 4 / 5; color: #eef; background: linear-gradient(160deg, #2b2a6b 0%, #16153a 100%); }
+  .ane .hd { right: 46px; }
+  .ane .hd span { color: #a5a6d8; }
+  .ane .exp { background: rgba(255, 255, 255, 0.14); }
+  .ane .dots { position: absolute; left: 20px; top: 50px; display: grid; grid-template-columns: repeat(4, 10px); gap: 6px; }
+  .ane .dots i { width: 10px; height: 10px; border-radius: 3px; background: rgba(170, 170, 255, 0.22); display: block; }
+  .ane .n { position: absolute; left: 100px; top: 48px; font: 700 34px/1 var(--mono); }
+  .ane .n small { display: block; margin-top: 4px; font: 11px var(--zh); color: #a5a6d8; }
+  .ane .cap { position: absolute; left: 20px; top: 118px; font-size: 11px; color: #a5a6d8; }
+  .ane svg.spark { position: absolute; left: 0; bottom: 0; }
+
+  /* 磁碟 */
+  .dsk { grid-column: 4 / 7; grid-row: 4 / 5; border-radius: 22px; }
+  .dsk .cap { position: absolute; left: 20px; top: 48px; width: 250px; }
+  .dsk .cap .nums { display: flex; align-items: baseline; gap: 6px; }
+  .dsk .cap .nums b { font: 700 30px/1 var(--mono); letter-spacing: -1px; }
+  .dsk .cap .stack { margin-top: 10px; height: 10px; border-radius: 5px; overflow: hidden; display: flex; gap: 2px; background: rgba(120, 120, 135, 0.12); }
+  .dsk .cap .stack i { display: block; height: 100%; }
+  .dsk .cap .leg { margin-top: 8px; display: flex; gap: 12px; font-size: 11px; color: var(--sub); white-space: nowrap; }
+  .dsk .cap .leg span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 5px; background: var(--c); }
+  .dsk .io { position: absolute; left: 290px; right: 20px; top: 48px; display: flex; gap: 22px; }
+  .dsk .io .v { font-size: 17px; }
+  .dsk svg.dual { position: absolute; left: 290px; bottom: 14px; }
+  .dsk .temp { position: absolute; left: 20px; bottom: 16px; font-size: 11.5px; color: var(--sub); }
+  .dsk .temp b { font: 600 13px var(--mono); color: var(--text); }
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="title"><b>OSView</b><span>Mac mini（M4）　macOS 27.2.1</span></div>
+    <div class="hint">
+      <svg width="14" height="14" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="4" fill="none" stroke="#6e6e73"/><path d="M5 9 L9 5 M6 5 H9 V8" fill="none" stroke="#6e6e73" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      點任一方塊，展開成詳細頁
+    </div>
+    <div class="settings">
+      <div class="seg">更新頻率
+        <div class="opts"><span>30</span><span>20</span><span>10</span><span>5</span><span class="on">2</span><span>1</span></div>次/秒</div>
+      <div class="seg">曲線速度
+        <div class="opts"><span>30</span><span>20</span><span class="on">10</span><span>5</span><span>4</span><span>2</span><span>1</span></div>倍</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- CPU -->
+    <div class="tile cpu">
+      <div class="hd"><b>CPU</b><span>Apple M4　10 核（4 效能＋6 節能）</span></div>
+      <div class="exp" data-dark></div>
+      <div class="hero"><div class="n">18<span>%</span></div><div class="l">整體使用率<br>過去 60 秒</div></div>
+      <div class="clus">
+        <span class="k"><i class="dot" style="background:#ff7a1a"></i>效能核心</span>
+        <span class="v">1.90 <small>／4.46 GHz</small></span>
+        <span class="v">58.6° <small>最高 62.2°</small></span>
+        <span class="k"><i class="dot" style="background:#64d2ff"></i>節能核心</span>
+        <span class="v">2.06 <small>／2.89 GHz</small></span>
+        <span class="v">54.6° <small>最高 59.8°</small></span>
+      </div>
+      <svg class="main" id="cpuMain" width="566" height="156"></svg>
+      <div class="ghz">各核心時脈 GHz</div>
+      <div class="cores" id="cores"></div>
+      <div class="foot">
+        <div><div class="k">處理程序</div><div class="v">1041</div></div>
+        <div><div class="k">執行緒</div><div class="v">5301</div></div>
+        <div><div class="k">平均負載</div><div class="v">2.97 <small>2.87　2.59</small></div></div>
+        <div><div class="k">運作時間</div><div class="v">3<small> 天 </small>21:34</div></div>
+        <div><div class="k">CPU 功耗</div><div class="v">2.2 <small>W</small></div></div>
+      </div>
+    </div>
+
+    <!-- 記憶體 -->
+    <div class="tile mem">
+      <div class="hd"><b>記憶體</b><span>24 GB 統一記憶體</span></div>
+      <div class="exp"></div>
+      <div class="big">23<small> ／24 GB 已使用</small></div>
+      <div class="pill ok"><i></i>記憶體壓力 正常</div>
+      <div class="lvl">置換空間 <b class="mono">0 B</b></div>
+      <svg class="pr" id="memPr" width="368" height="96"></svg>
+      <div class="stack">
+        <i style="flex:9.7; background:#0a84ff"></i><i style="flex:3.7; background:#ff9f0a"></i><i style="flex:4.7; background:#bf5af2"></i><i style="flex:6.9; background:#c7d7ec"></i>
+      </div>
+      <div class="leg">
+        <div style="--c:#0a84ff"><span>App 記憶體</span><span class="v">9.7 GB</span></div>
+        <div style="--c:#ff9f0a"><span>系統鎖定</span><span class="v">3.7 GB</span></div>
+        <div style="--c:#bf5af2"><span>壓縮</span><span class="v">4.7 GB</span></div>
+        <div style="--c:#c7d7ec"><span>快取檔案</span><span class="v">6.9 GB</span></div>
+      </div>
+    </div>
+
+    <!-- GPU -->
+    <div class="tile gpu">
+      <div class="hd"><b>GPU</b><span>10 核</span></div>
+      <div class="exp"></div>
+      <svg class="ring" id="gpuRing" width="150" height="150"></svg>
+      <div class="ringtxt"><b>27<small>%</small></b><span>使用率</span></div>
+      <div class="rows">
+        <div><div class="row"><span class="k">Renderer</span><span class="v">27%</span></div><div class="bar"><i style="width:27%; background:var(--gpu)"></i></div></div>
+        <div><div class="row"><span class="k">Tiler</span><span class="v">3%</span></div><div class="bar"><i style="width:3%; background:var(--gpu)"></i></div></div>
+        <div><div class="row"><span class="k">時脈</span><span class="v">763 <small>MHz</small></span></div><div class="bar"><i style="width:48.4%; background:#d2a8ff"></i></div><div class="k" style="margin-top:3px; text-align:right">上限 1578 MHz</div></div>
+        <div class="row"><span class="k">使用中記憶體</span><span class="v">0.8 <small>GB</small></span></div>
+        <div class="row"><span class="k">功耗</span><span class="v">0.42 <small>W</small></span></div>
+        <div class="row"><span class="k">溫度</span><span class="v">50.5° <small>最高 53.3°</small></span></div>
+      </div>
+      <svg class="spark" id="gpuSpark" width="198" height="78"></svg>
+    </div>
+
+    <!-- 網路 -->
+    <div class="tile net">
+      <div class="hd"><b>網路</b><span>乙太網路 en0　1 Gbps</span></div>
+      <div class="open">展開詳細頁</div>
+      <div class="exp"></div>
+      <div class="vals">
+        <div><div class="k" style="color:var(--rx)">▼ 接收</div><div class="v">384 <small>Kbps</small></div></div>
+        <div><div class="k" style="color:var(--tx)">▲ 傳送</div><div class="v">356 <small>Kbps</small></div></div>
+      </div>
+      <svg class="dual" id="netDual" width="408" height="80"></svg>
+      <svg class="cursor" width="16" height="22" viewBox="0 0 16 22" style="position:absolute; left:300px; top:30px;"><path d="M1.5 1.5 L1.5 17 L5.5 13.2 L8.3 19.6 L11 18.4 L8.3 12.2 L13.8 12.2 Z" fill="#000" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    </div>
+
+    <!-- 功耗與散熱 -->
+    <div class="tile pwr">
+      <div class="hd"><b>功耗與散熱</b><span>整機</span></div>
+      <div class="exp"></div>
+      <div class="big">6.6<small> W</small></div>
+      <div class="full">CPU 全速時約 18.4 W</div>
+      <div class="side">
+        <div><div class="row"><span class="k">風扇</span><span class="v">1000 <small>rpm</small></span></div><div class="bar"><i style="width:3%"></i></div></div>
+        <div class="row"><span class="k">記憶體溫度</span><span class="v">44.9°</span></div>
+        <div class="row"><span class="k">熱狀態</span><span class="pill"><i></i>正常</span></div>
+      </div>
+      <svg class="spark" id="pwrSpark" width="408" height="44"></svg>
+    </div>
+
+    <!-- Neural Engine -->
+    <div class="tile ane">
+      <div class="hd"><b>Neural Engine</b></div>
+      <div class="exp"></div>
+      <div class="dots" id="aneDots"></div>
+      <div class="n">0<small>次/秒　閒置</small></div>
+      <div class="cap">16 核　跑 AI 時約 1000 次/秒</div>
+      <svg class="spark" id="aneSpark" width="198" height="40"></svg>
+    </div>
+
+    <!-- 磁碟 -->
+    <div class="tile dsk">
+      <div class="hd"><b>磁碟</b><span>Apple Fabric SSD　494 GB</span></div>
+      <div class="exp"></div>
+      <div class="cap">
+        <div class="nums"><b>217</b><span class="k">GB 可用</span></div>
+        <div class="stack"><i style="flex:13; background:var(--read)"></i><i style="flex:264; background:#c9c9d3"></i><i style="flex:217; background:transparent"></i></div>
+        <div class="leg"><span style="--c:var(--read)">已用 13 GB</span><span style="--c:#c9c9d3">其他</span><span style="--c:rgba(120,120,135,.25)">可用</span></div>
+      </div>
+      <div class="io">
+        <div><div class="k" style="color:var(--read)">讀取</div><div class="v">1.2 <small>MB/s</small></div></div>
+        <div><div class="k" style="color:var(--write)">寫入</div><div class="v">340 <small>KB/s</small></div></div>
+      </div>
+      <svg class="dual" id="dskDual" width="308" height="60"></svg>
+      <div class="temp">SSD 溫度 <b>43.8 °C</b></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// 固定種子亂數：每次開啟畫面都一樣
+function rng(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+// 像真的歷史資料：雜訊、偶發突波、平靜期；最後幾點收斂到現值
+function series(seed, n, now, lo, hi) {
+  const r = rng(seed); const out = []; let v = now; let calm = 0;
+  for (let i = 0; i < n; i++) {
+    if (calm > 0) { calm--; v += (now * 0.5 - v) * 0.25 + (r() - 0.5) * now * 0.12; }
+    else {
+      if (r() < 0.05) calm = 6 + (r() * 14 | 0);
+      v += (now - v) * 0.18 + (r() - 0.5) * Math.max(now, hi * 0.04) * 0.7;
+      if (r() < 0.06) v += r() * Math.max(now, hi * 0.06) * 2.2;
+    }
+    v = Math.min(hi, Math.max(lo, v)); out.push(v);
+  }
+  for (let i = 0; i < 6; i++) { const k = (i + 1) / 6, j = n - 6 + i; out[j] = out[j] * (1 - k) + now * k; }
+  return out;
+}
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function pts(vals, x0, y0, w, h, max, down) {
+  return vals.map((v, i) => [x0 + i * w / (vals.length - 1), down ? y0 + v / max * h : y0 + h - v / max * h]);
+}
+function smooth(p) { // 簡單的 Catmull-Rom 轉貝茲，讓線條柔一點
+  let d = `M${p[0][0].toFixed(1)} ${p[0][1].toFixed(1)}`;
+  for (let i = 0; i < p.length - 1; i++) {
+    const p0 = p[i - 1] || p[i], p1 = p[i], p2 = p[i + 1], p3 = p[i + 2] || p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += ` C${c1[0].toFixed(1)} ${c1[1].toFixed(1)} ${c2[0].toFixed(1)} ${c2[1].toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+let gid = 0;
+function grad(svg, stops, vertical = true) {
+  const id = 'g' + (gid++);
+  const defs = svg.querySelector('defs') || el('defs', {}, svg);
+  const g = el('linearGradient', vertical ? { id, x1: 0, y1: 0, x2: 0, y2: 1 } : { id, x1: 0, y1: 0, x2: 1, y2: 0 }, defs);
+  stops.forEach(([o, c, a]) => el('stop', { offset: o, 'stop-color': c, 'stop-opacity': a ?? 1 }, g));
+  return `url(#${id})`;
+}
+// 面積圖：上緣是線、下面是漸層填色
+function area(svg, vals, { x = 0, y = 0, w, h, max, color, fillTop = 0.35, width = 2, down = false, base }) {
+  const p = pts(vals, x, y, w, h, max, down);
+  const line = smooth(p);
+  const by = base ?? (down ? y : y + h);
+  const fill = grad(svg, down ? [[0, color, 0], [1, color, fillTop]] : [[0, color, fillTop], [1, color, 0]]);
+  el('path', { d: `${line} L${x + w} ${by} L${x} ${by} Z`, fill }, svg);
+  el('path', { d: line, fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+  return p;
+}
+
+// 展開圖示（四十五度雙箭頭）
+document.querySelectorAll('.exp').forEach(e => {
+  const dark = e.closest('.cpu, .ane, .pwr, .net');
+  const c = dark ? '#fff' : '#3a3a3c';
+  e.innerHTML = `<svg width="12" height="12" viewBox="0 0 12 12"><path d="M7 1.5 H10.5 V5 M10.5 1.5 L6.8 5.2 M5 10.5 H1.5 V7 M1.5 10.5 L5.2 6.8" fill="none" stroke="${c}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+});
+
+// ---- CPU 主曲線 ----
+const cm = document.getElementById('cpuMain');
+[0, 0.5, 1].forEach(t => el('line', { x1: 0, x2: 566, y1: 6 + t * 140, y2: 6 + t * 140, stroke: '#2c2c2e', 'stroke-width': 1 }, cm));
+[['100%', 6], ['50%', 76]].forEach(([s, y]) => { const t = el('text', { x: 566, y: y + 13, 'text-anchor': 'end', fill: '#636366', 'font-size': 10, 'font-family': 'SF Mono, Menlo, monospace' }, cm); t.textContent = s; });
+const tot = series(1804, 120, 18, 2, 100);
+const strokeG = grad(cm, [[0, '#ff2d6f'], [1, '#ffb340']], false);
+const fillG = grad(cm, [[0, '#ff7a1a', 0.45], [1, '#ff2d6f', 0]]);
+const pp = pts(tot, 0, 6, 566, 140, 100);
+const ln = smooth(pp);
+el('path', { d: `${ln} L566 146 L0 146 Z`, fill: fillG }, cm);
+el('path', { d: ln, fill: 'none', stroke: strokeG, 'stroke-width': 2.5, 'stroke-linejoin': 'round' }, cm);
+const lp = pp[pp.length - 1];
+el('circle', { cx: lp[0] - 3, cy: lp[1], r: 4.5, fill: '#ffb340', stroke: '#000', 'stroke-width': 2 }, cm);
+
+// ---- 各核心 ----
+const cores = [
+  ['P0', 9, 1.85, 'p'], ['P1', 3, 1.98, 'p'], ['P2', 1, 1.97, 'p'], ['P3', 1, 2.31, 'p'],
+  ['E0', 52, 2.10, 'e'], ['E1', 39, 2.05, 'e'], ['E2', 30, 2.02, 'e'], ['E3', 20, 1.99, 'e'], ['E4', 13, 1.97, 'e'], ['E5', 8, 2.08, 'e'],
+];
+const coreBox = document.getElementById('cores');
+cores.forEach(([id, pct, clk, kind], i) => {
+  const col = kind === 'p' ? '#ff7a1a' : '#64d2ff';
+  const d = document.createElement('div'); d.className = 'core';
+  d.innerHTML = `<span class="id" style="color:${col}">${id}</span><span class="p">${pct}<small>%</small></span><span class="c">${clk.toFixed(2)}</span>`;
+  const s = el('svg', { width: 52, height: 34 }, d);
+  area(s, series(300 + i * 17, 40, pct, 0, 100), { x: 0, y: 0, w: 52, h: 34, max: 100, color: col, fillTop: 0.5, width: 1.5 });
+  coreBox.appendChild(d);
+});
+
+// ---- 記憶體壓力曲線（低而平穩，代表「正常」）----
+const mp = document.getElementById('memPr');
+el('rect', { x: 0, y: 0, width: 368, height: 96, rx: 12, fill: '#f5f6f8' }, mp);
+// 三段背景帶：綠／黃／紅 的界線
+el('line', { x1: 10, x2: 358, y1: 34, y2: 34, stroke: '#ffcc00', 'stroke-opacity': 0.5, 'stroke-dasharray': '3 4' }, mp);
+el('line', { x1: 10, x2: 358, y1: 14, y2: 14, stroke: '#ff3b30', 'stroke-opacity': 0.4, 'stroke-dasharray': '3 4' }, mp);
+const mt = el('text', { x: 12, y: 88, fill: '#8e8e93', 'font-size': 10 }, mp); mt.textContent = '記憶體壓力　過去 60 秒';
+area(mp, series(55, 80, 24, 12, 40), { x: 10, y: 10, w: 348, h: 66, max: 100, color: '#28b14c', fillTop: 0.35, width: 2 });
+
+// ---- GPU 圓環 ----
+const gr = document.getElementById('gpuRing');
+const R = 64, C = 2 * Math.PI * R;
+el('circle', { cx: 75, cy: 75, r: R, fill: 'none', stroke: 'rgba(166,77,255,.13)', 'stroke-width': 12 }, gr);
+el('circle', { cx: 75, cy: 75, r: R, fill: 'none', stroke: grad(gr, [[0, '#d2a8ff'], [1, '#a64dff']]), 'stroke-width': 12, 'stroke-linecap': 'round',
+  'stroke-dasharray': `${C * 0.27} ${C}`, transform: 'rotate(-90 75 75)' }, gr);
+area(document.getElementById('gpuSpark'), series(808, 60, 27, 3, 100), { x: 0, y: 10, w: 198, h: 68, max: 100, color: '#a64dff', fillTop: 0.28, width: 2 });
+
+// ---- 網路：接收往上、傳送往下 ----
+const nd = document.getElementById('netDual');
+el('line', { x1: 0, x2: 408, y1: 44, y2: 44, stroke: 'rgba(120,120,135,.2)' }, nd);
+area(nd, series(4001, 80, 384, 40, 2400), { x: 0, y: 4, w: 408, h: 40, max: 2400, color: '#00b7c7', fillTop: 0.35, width: 1.8, base: 44 });
+area(nd, series(4002, 80, 356, 40, 2400), { x: 0, y: 44, w: 408, h: 34, max: 2400, color: '#ff8a00', fillTop: 0.35, width: 1.8, down: true, base: 44 });
+
+// ---- 功耗 ----
+area(document.getElementById('pwrSpark'), series(77, 80, 6.6, 4.5, 18.4), { x: 0, y: 6, w: 408, h: 38, max: 18.4, color: '#ffffff', fillTop: 0.35, width: 1.8 });
+
+// ---- Neural Engine：16 顆核心全部熄燈；歷史裡留一段剛跑完的 AI 工作 ----
+const dots = document.getElementById('aneDots');
+for (let i = 0; i < 16; i++) dots.appendChild(document.createElement('i'));
+const ar = rng(16);
+const aneVals = Array.from({ length: 60 }, (_, i) => { const t = (i - 12) / 10; return (t > 0 && t < 1) ? Math.sin(Math.PI * t) * (850 + ar() * 350) : 0; });
+area(document.getElementById('aneSpark'), aneVals, { x: 0, y: 4, w: 198, h: 36, max: 1400, color: '#8f8cff', fillTop: 0.45, width: 1.6 });
+
+// ---- 磁碟：讀取往上、寫入往下 ----
+const dd = document.getElementById('dskDual');
+el('line', { x1: 0, x2: 308, y1: 34, y2: 34, stroke: 'rgba(120,120,135,.2)' }, dd);
+area(dd, series(901, 70, 1.2, 0, 5), { x: 0, y: 0, w: 308, h: 34, max: 5, color: '#5e5ce6', fillTop: 0.35, width: 1.6, base: 34 });
+area(dd, series(902, 70, 0.34, 0, 5), { x: 0, y: 34, w: 308, h: 26, max: 5, color: '#ff375f', fillTop: 0.35, width: 1.6, down: true, base: 34 });
+</script>
+</body>
+</html>

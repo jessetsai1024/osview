@@ -1,0 +1,61 @@
+# OSView 系統監看
+
+一個「華麗版工作管理員效能頁」：CPU、記憶體、磁碟、網路、GPU、NPU／Neural Engine 的即時曲線與數字。
+有 Windows 與 macOS 兩個 Rust 實作，外觀相同、各自讀自己平台的資料。
+
+![macOS 版 CPU 頁](docs/screenshots/macos-cpu.png)
+
+## 截圖
+
+**macOS 版**（Mac mini M4）：記憶體頁沿用「活動監視器」的分類與記憶體壓力；GPU 頁是 Apple 晶片內建 GPU 的四條曲線；
+「功耗與散熱」是 Mac 版才有的一頁，整機與 CPU、GPU 瓦數、分區溫度、風扇轉速都不需要 sudo。
+
+| 記憶體 | GPU | 功耗與散熱 |
+|---|---|---|
+| ![macOS 記憶體頁](docs/screenshots/macos-memory.png) | ![macOS GPU 頁](docs/screenshots/macos-gpu.png) | ![macOS 功耗與散熱頁](docs/screenshots/macos-power.png) |
+
+**Windows 版**（Intel 處理器、NVIDIA 顯示卡）：
+
+| CPU | GPU |
+|---|---|
+| ![Windows CPU 頁](docs/screenshots/windows-cpu.png) | ![Windows GPU 頁](docs/screenshots/windows-gpu.png) |
+
+## 資料夾
+
+| 資料夾 | 內容 |
+|---|---|
+| `windows/` | Windows 11 版（Win32 視窗＋Skia OpenGL）。crate：`core`（PDH、WMI、PawnIO 讀資料）、`render`（繪圖）、`app`（視窗） |
+| `macos/` | macOS 版（winit＋Skia Metal，Apple 晶片）。crate：`model`（資料格式）、`core`（IOKit、IOReport、SMC 讀資料）、`render`（繪圖）、`app`（視窗）、`probe`（私有讀法的探測工具） |
+| `docs/mockups/` | Mac 版的十種設計稿（`index.html` 是總覽），Mac 版採用 01「原版延續」 |
+
+兩個實作的繪圖層目前是各自一份：Mac 版的 `render` 由 Windows 版複製後改寫（頁面依 Mac 讀得到的資料重排）。
+曲線、卡片、光暈、數字平滑這些工具層兩邊仍然幾乎相同，之後可以抽成共用的 crate。
+
+## 建置與執行
+
+**Windows**（PowerShell）：
+
+```powershell
+cd windows
+cargo build --release -p osview
+# 正式版執行時會要求系統管理員權限（讀 CPU 溫度要用 PawnIO 驅動程式）；
+# 建置前先設 $env:OSVIEW_AS_INVOKER = "1"，編出來的正式版就不要求提權（讀不到 CPU 溫度）
+```
+
+**macOS**（Apple 晶片，不需要 sudo）：
+
+```sh
+cd macos
+./bundle.sh                 # 產生 macos/target/OSView.app，可直接雙擊
+cargo run --release -p osview -- --dump 輸出資料夾   # 不開視窗，把每一頁畫成 PNG
+cargo run --release -p osview-mac-probe -- summary  # 印出時脈、溫度、功耗等私有讀法的實測值
+```
+
+兩版都有標題列上的「更新頻率」（取樣次數）與「曲線速度」設定；Mac 版另有「畫面更新」（每秒重畫格數，預設 30）。
+
+## 授權
+
+本專案以 [MIT 授權](LICENSE) 釋出。
+
+例外：`windows/core/src/pawnio-modules/IntelMSR.bin` 是 PawnIO 專案的模組，採 LGPL-2.1 授權，
+授權全文與來源說明在同一個資料夾的 `COPYING` 與 `README.md`。

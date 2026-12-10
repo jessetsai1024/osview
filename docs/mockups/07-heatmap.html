@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>OSView 熱力瀑布圖</title>
+<style>
+  :root {
+    --bg: #0A0E1A;
+    --side: #0C1120;
+    --rule: rgba(150, 170, 220, 0.10);
+    --ink: #E6ECF7;
+    --dim: #8C97AE;
+    --faint: #5B6680;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+    --cjk: "PingFang TC", -apple-system, sans-serif;
+  }
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #05070D; }
+  .win {
+    position: relative; width: 1280px; height: 800px; overflow: hidden;
+    background: var(--bg); color: var(--ink); font-family: var(--cjk);
+  }
+  .lights { position: absolute; left: 18px; top: 16px; display: flex; gap: 8px; z-index: 5; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #FF5F57; }
+  .lights i:nth-child(2) { background: #FEBC2E; }
+  .lights i:nth-child(3) { background: #28C840; }
+
+  /* 側欄：每頁一條 60 秒小熱力條 */
+  .side {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 208px;
+    background: var(--side); border-right: 1px solid var(--rule);
+  }
+  .nav { position: absolute; top: 52px; left: 10px; right: 10px; }
+  .nav a {
+    display: block; position: relative; padding: 9px 10px 10px 12px; margin-bottom: 4px;
+    border-radius: 7px; color: var(--ink); text-decoration: none;
+  }
+  .nav a.on { background: rgba(120, 150, 230, 0.10); }
+  .nav a.on::before {
+    content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px;
+    background: linear-gradient(#22C1C3, #F4D35E, #E8344E);
+  }
+  .nav .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .nav .nm { font-size: 13px; font-weight: 600; }
+  .nav a:not(.on) .nm { color: #C3CBDB; font-weight: 500; }
+  .nav .v { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .nav canvas { display: block; margin-top: 7px; border-radius: 3px; }
+  .side .mach {
+    position: absolute; left: 22px; bottom: 18px; font-size: 11px; line-height: 17px; color: var(--faint);
+  }
+  .side .mach b { color: var(--dim); font-weight: 500; }
+
+  /* 主區 */
+  .main { position: absolute; left: 208px; top: 0; right: 0; bottom: 0; }
+  .head { position: absolute; left: 28px; top: 34px; }
+  .head h1 { margin: 0; font: 600 30px/34px -apple-system, var(--cjk); letter-spacing: 0.5px; }
+  .head p { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+
+  .ctl { position: absolute; right: 28px; top: 36px; display: grid; grid-template-columns: auto auto auto; gap: 8px 10px; align-items: center; }
+  .ctl .lb { font-size: 11px; color: var(--dim); text-align: right; }
+  .ctl .unit { font-size: 11px; color: var(--faint); }
+  .seg { display: flex; background: #11182B; border: 1px solid var(--rule); border-radius: 6px; padding: 2px; }
+  .seg span {
+    font-family: var(--mono); font-size: 11px; min-width: 24px; height: 20px; line-height: 20px;
+    text-align: center; color: var(--dim); border-radius: 4px;
+  }
+  .seg span.on { background: #22C1C3; color: #06121A; font-weight: 700; }
+
+  #heat { position: absolute; left: 28px; top: 120px; }
+
+  /* 右欄摘要 */
+  .aside { position: absolute; left: 816px; top: 120px; width: 228px; }
+  .big { display: flex; align-items: baseline; gap: 4px; }
+  .big .n { font-family: var(--mono); font-size: 64px; line-height: 64px; font-weight: 300; letter-spacing: -2px; }
+  .big .u { font-family: var(--mono); font-size: 22px; color: var(--dim); }
+  .cap { font-size: 12px; color: var(--dim); margin-top: 6px; }
+  .rank { margin-top: 22px; }
+  .rank h3, .facts h3 { margin: 0 0 9px; font-size: 12px; font-weight: 600; color: #C3CBDB; }
+  .rank .r { display: grid; grid-template-columns: 26px 1fr 46px; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 11px; }
+  .rank .r b { font-family: var(--mono); font-weight: 600; font-size: 12px; }
+  .rank .r em { font-style: normal; font-family: var(--mono); color: var(--dim); text-align: right; }
+  .rank .bar { height: 8px; border-radius: 2px; background: #121B33; overflow: hidden; }
+  .rank .bar i { display: block; height: 100%; border-radius: 2px; }
+  .facts { margin-top: 22px; border-top: 1px solid var(--rule); padding-top: 14px; }
+  .facts .f { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; margin-bottom: 9px; }
+  .facts .f span:first-child { color: var(--dim); }
+  .facts .f span:last-child { font-family: var(--mono); font-size: 12.5px; }
+  .facts .f small { color: var(--faint); font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+
+  <div class="side">
+    <nav class="nav" id="nav"></nav>
+    <div class="mach"><b>Mac mini（M4）</b><br>macOS 27.2.1，24 GB 統一記憶體</div>
+  </div>
+
+  <div class="main">
+    <div class="head">
+      <h1>CPU</h1>
+      <p>Apple M4，10 核心：4 顆效能核心、6 顆節能核心　每一列是一顆核心，顏色越熱越忙，最新在右邊</p>
+    </div>
+
+    <div class="ctl">
+      <span class="lb">更新頻率</span>
+      <div class="seg"><span>30</span><span>20</span><span>10</span><span>5</span><span class="on">2</span><span>1</span></div>
+      <span class="unit">次/秒</span>
+      <span class="lb">曲線速度</span>
+      <div class="seg"><span>30</span><span>20</span><span class="on">10</span><span>5</span><span>4</span><span>2</span><span>1</span></div>
+      <span class="unit">倍</span>
+    </div>
+
+    <canvas id="heat"></canvas>
+
+    <div class="aside">
+      <div class="big"><span class="n">18</span><span class="u">%</span></div>
+      <div class="cap">整體使用率</div>
+
+      <div class="rank">
+        <h3>60 秒內最忙的核心</h3>
+        <div id="rank"></div>
+      </div>
+
+      <div class="facts">
+        <div class="f"><span>CPU 功耗 <small>全速約 12.6 W</small></span><span>2.2 W</span></div>
+        <div class="f"><span>處理程序</span><span>1041</span></div>
+        <div class="f"><span>執行緒</span><span>5301</span></div>
+        <div class="f"><span>平均負載 <small>1／5／15 分</small></span><span>2.97 2.87 2.59</span></div>
+        <div class="f"><span>運作時間</span><span>3 天 21:34</span></div>
+        <div class="f"><span>效能核心溫度 <small>最高</small></span><span>62.2 °C</span></div>
+        <div class="f"><span>節能核心溫度 <small>最高</small></span><span>59.8 °C</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- 固定種子亂數 ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(20261210);
+const gauss = () => { let u = 0, v = 0; while (!u) u = rnd(); v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const N = 120; // 60 秒 × 每秒 2 次
+
+// 把序列尾端平滑地接到現值
+function endAt(s, target, span = 16) {
+  const d = target - s[N - 1];
+  for (let k = 0; k < span; k++) {
+    const i = N - span + k, t = (k + 1) / span;
+    s[i] += d * t * t * (3 - 2 * t);
+  }
+  s[N - 1] = target;
+  return s;
+}
+function bump(i, c, w) { const x = (i - c) / w; return Math.exp(-x * x); }
+
+// ---------- 各核使用率 ----------
+const cores = [
+  { id: "P0", cur: 9,  g: "P" }, { id: "P1", cur: 3,  g: "P" }, { id: "P2", cur: 1,  g: "P" }, { id: "P3", cur: 1,  g: "P" },
+  { id: "E0", cur: 52, g: "E" }, { id: "E1", cur: 39, g: "E" }, { id: "E2", cur: 30, g: "E" },
+  { id: "E3", cur: 20, g: "E" }, { id: "E4", cur: 13, g: "E" }, { id: "E5", cur: 8,  g: "E" },
+];
+cores.forEach((c, ci) => {
+  const s = new Array(N);
+  let x = c.cur, drift = 1;
+  for (let i = 0; i < N; i++) {
+    drift = clamp(drift + gauss() * 0.06, 0.45, 1.6);
+    const calm = i > 50 && i < 66 ? 0.3 : 1;            // 平靜期
+    const base = Math.max(c.cur * drift, 1) * calm;
+    x += (base - x) * 0.3 + gauss() * (0.7 + c.cur * 0.1) * calm;
+    if (calm === 1 && rnd() < 0.012 + c.cur * 0.0005) x += 8 + rnd() * (16 + c.cur * 0.5); // 零星突波
+    let v = x;
+    // 約 43 秒前：開 App 的全核突波
+    const amp = c.g === "P" ? 78 - ci * 7 : 58 - (ci - 4) * 5;
+    v += amp * (i >= 31 ? Math.exp(-(i - 31) / 8) : bump(i, 31, 1.5)) * (0.85 + rnd() * 0.3);
+    // E0／E1 背景工作：約 27 秒前到 7 秒前
+    if (c.id === "E0") v += 60 * clamp((i - 64) / 3, 0, 1) * clamp((106 - i) / 4, 0, 1) * (0.85 + rnd() * 0.3);
+    if (c.id === "E1") v += 26 * clamp((i - 70) / 4, 0, 1) * clamp((104 - i) / 5, 0, 1) * (0.7 + rnd() * 0.5);
+    // P3 約 14 秒前的短突波
+    if (c.id === "P3") v += 70 * bump(i, 91, 1.6);
+    if (c.id === "P0") v += 34 * bump(i, 13, 2.2);
+    s[i] = clamp(v, 0, 100);
+  }
+  c.s = endAt(s, c.cur, 10).map(v => clamp(v, 0, 100));
+  c.peak = Math.max(...c.s);
+  c.mean = c.s.reduce((a, b) => a + b, 0) / N;
+});
+const overall = Array.from({ length: N }, (_, i) => cores.reduce((a, c) => a + c.s[i], 0) / cores.length);
+overall[N - 1] = 18;
+
+// ---------- 時脈與溫度（叢集） ----------
+const P = cores.filter(c => c.g === "P"), E = cores.filter(c => c.g === "E");
+const pMax = Array.from({ length: N }, (_, i) => Math.max(...P.map(c => c.s[i])));
+const eAvg = Array.from({ length: N }, (_, i) => E.reduce((a, c) => a + c.s[i], 0) / E.length);
+const pClk = endAt(pMax.map(u => clamp(1.25 + 3.1 * Math.pow(u / 100, 0.65) + gauss() * 0.08, 0.6, 4.46)), 1.90);
+const eClk = endAt(eAvg.map(u => clamp(1.05 + 1.84 * Math.pow(u / 100, 0.55) + gauss() * 0.06, 0.6, 2.89)), 2.06);
+function lagTemp(load, base, gain, tau) {
+  let t = base; return load.map(u => (t += (base + gain * u / 100 - t) / tau + gauss() * 0.15));
+}
+const pTemp = endAt(lagTemp(pMax, 52, 34, 7), 58.6, 20);
+const eTemp = endAt(lagTemp(eAvg, 50, 30, 9), 54.6, 20);
+
+// ---------- 色階 ----------
+const CM_USE = [[0, "#14204A"], [0.08, "#1B3478"], [0.25, "#1C6FB3"], [0.45, "#22C1C3"], [0.66, "#F4D35E"], [0.84, "#F08A3C"], [1, "#E8344E"]];
+const CM_CLK = [[0, "#1A163F"], [0.35, "#4B34A0"], [0.7, "#9C83F2"], [1, "#F1EBFF"]];
+const CM_TMP = [[0, "#22161C"], [0.35, "#6E2B2D"], [0.7, "#D9622B"], [1, "#FFD08A"]];
+const hex = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16));
+function cmap(stops, t) {
+  t = clamp(t, 0, 1);
+  for (let k = 1; k < stops.length; k++) {
+    if (t <= stops[k][0]) {
+      const [t0, c0] = stops[k - 1], [t1, c1] = stops[k];
+      const f = (t - t0) / (t1 - t0), a = hex(c0), b = hex(c1);
+      return a.map((v, j) => Math.round(v + (b[j] - v) * f));
+    }
+  }
+  return hex(stops[stops.length - 1][1]);
+}
+const css = rgb => `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+
+// 一列熱力：120 個樣本拉成連續色帶
+function heatRow(ctx, x, y, w, h, series, lo, hi, stops, r = 3) {
+  const off = document.createElement("canvas"); off.width = series.length; off.height = 3;
+  const o = off.getContext("2d"), img = o.createImageData(series.length, 3);
+  series.forEach((v, i) => {
+    const c = cmap(stops, (v - lo) / (hi - lo));
+    for (let row = 0; row < 3; row++) { const p = (row * series.length + i) * 4; img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = 255; }
+  });
+  o.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip();
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(off, 0, 1, series.length, 1, x, y, w, h);
+  ctx.restore();
+}
+function legend(ctx, x, y, w, stops, lo, hi) {
+  const g = ctx.createLinearGradient(x, 0, x + w, 0);
+  for (let k = 0; k <= 24; k++) g.addColorStop(k / 24, css(cmap(stops, k / 24)));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(x, y, w, 8, 2); ctx.fill();
+  ctx.font = "11px " + MONO; ctx.fillStyle = "#8C97AE"; ctx.textBaseline = "middle";
+  ctx.textAlign = "right"; ctx.fillText(lo, x - 6, y + 4.5);
+  ctx.textAlign = "left"; ctx.fillText(hi, x + w + 6, y + 4.5);
+}
+
+// ---------- 主熱力圖 ----------
+const MONO = '"SF Mono", ui-monospace, Menlo, monospace';
+const CJK = '"PingFang TC", -apple-system, sans-serif';
+const W = 764, H = 636;
+const cv = document.getElementById("heat");
+cv.width = W * devicePixelRatio; cv.height = H * devicePixelRatio;
+cv.style.width = W + "px"; cv.style.height = H + "px";
+const ctx = cv.getContext("2d"); ctx.scale(devicePixelRatio, devicePixelRatio);
+const MX = 56, MW = 570, C2 = 694, C3 = 764; // 熱力區、現值欄右緣、第三欄右緣
+
+function text(s, x, y, font, color, align = "left") {
+  ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillText(s, x, y);
+}
+function section(title, y, stops, lo, hi) {
+  text(title, 0, y, "600 13px " + CJK, "#E6ECF7");
+  legend(ctx, MX + MW - 210, y - 4, 210, stops, lo, hi);
+}
+function rowLabels(label, y, h, cur, third, curColor) {
+  const cy = y + h / 2;
+  text(label, 0, cy, (/^[PE]\d/.test(label) ? "600 12px " + MONO : "500 12px " + CJK), "#C3CBDB");
+  ctx.fillStyle = curColor; ctx.beginPath(); ctx.roundRect(C2 - 66, cy - 4, 8, 8, 2); ctx.fill();
+  text(cur, C2, cy, "600 13px " + MONO, "#E6ECF7", "right");
+  if (third) text(third, C3, cy, "11px " + MONO, "#8C97AE", "right");
+}
+function gridLines(y0, y1) {
+  ctx.strokeStyle = "rgba(10,14,26,0.55)"; ctx.lineWidth = 1;
+  for (let k = 1; k < 4; k++) { const x = Math.round(MX + MW * k / 4) + 0.5; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke(); }
+}
+function timeAxis(y) {
+  const lab = ["60 秒前", "45 秒前", "30 秒前", "15 秒前", "現在"];
+  ctx.strokeStyle = "rgba(150,170,220,0.25)";
+  lab.forEach((s, k) => {
+    const x = MX + MW * k / 4;
+    ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, y - 9); ctx.lineTo(Math.round(x) + 0.5, y - 5); ctx.stroke();
+    text(s, x, y + 2, "11px " + CJK, k === 4 ? "#C3CBDB" : "#5B6680", k === 0 ? "left" : k === 4 ? "right" : "center");
+  });
+}
+
+// 使用率
+section("各核心使用率", 10, CM_USE, "0", "100%");
+text("現在", C2, 34, "11px " + CJK, "#5B6680", "right");
+text("60 秒峰值", C3, 34, "11px " + CJK, "#5B6680", "right");
+heatRow(ctx, MX, 44, MW, 30, overall, 0, 100, CM_USE, 4);
+rowLabels("整體", 44, 30, "18%", Math.round(Math.max(...overall)) + "%", css(cmap(CM_USE, 0.18)));
+
+let y = 94;
+[["效能核心", "P0–P3，時脈上限 4.46 GHz", P], ["節能核心", "E0–E5，時脈上限 2.89 GHz", E]].forEach(([g, sub, list], gi) => {
+  text(g, 0, y, "600 11px " + CJK, "#8C97AE");
+  text(sub, 52, y, "11px " + CJK, "#5B6680");
+  y += 12;
+  const top = y;
+  list.forEach(c => {
+    heatRow(ctx, MX, y, MW, 22, c.s, 0, 100, CM_USE);
+    rowLabels(c.id, y, 22, c.cur + "%", Math.round(c.peak) + "%", css(cmap(CM_USE, c.cur / 100)));
+    y += 26;
+  });
+  gridLines(top, y - 4);
+  y += 16;
+});
+gridLines(44, 74);
+timeAxis(y - 4);
+
+// 時脈
+y += 30;
+section("叢集時脈", y, CM_CLK, "0.6", "4.5 GHz");
+y += 18;
+const clkTop = y;
+heatRow(ctx, MX, y, MW, 22, pClk, 0.6, 4.5, CM_CLK);
+rowLabels("效能叢集", y, 22, "1.90", "上限 4.46", css(cmap(CM_CLK, (1.90 - 0.6) / 3.9))); y += 26;
+heatRow(ctx, MX, y, MW, 22, eClk, 0.6, 4.5, CM_CLK);
+rowLabels("節能叢集", y, 22, "2.06", "上限 2.89", css(cmap(CM_CLK, (2.06 - 0.6) / 3.9))); y += 26;
+gridLines(clkTop, y - 4);
+
+// 溫度
+y += 26;
+section("核心溫度（平均）", y, CM_TMP, "40", "80 °C");
+y += 18;
+const tmpTop = y;
+heatRow(ctx, MX, y, MW, 22, pTemp, 40, 80, CM_TMP);
+rowLabels("效能核心", y, 22, "58.6", "最高 62.2", css(cmap(CM_TMP, (58.6 - 40) / 40))); y += 26;
+heatRow(ctx, MX, y, MW, 22, eTemp, 40, 80, CM_TMP);
+rowLabels("節能核心", y, 22, "54.6", "最高 59.8", css(cmap(CM_TMP, (54.6 - 40) / 40))); y += 26;
+gridLines(tmpTop, y - 4);
+timeAxis(y + 10);
+
+// ---------- 右欄：最忙排行 ----------
+const rank = [...cores].sort((a, b) => b.mean - a.mean).slice(0, 4);
+document.getElementById("rank").innerHTML = rank.map(c =>
+  `<div class="r"><b>${c.id}</b><div class="bar"><i style="width:${c.mean.toFixed(0)}%;background:${css(cmap(CM_USE, c.mean / 100))}"></i></div><em>均 ${c.mean.toFixed(0)}%</em></div>`
+).join("");
+
+// ---------- 側欄 ----------
+function series(gen) { return Array.from({ length: N }, (_, i) => gen(i)); }
+const navItems = [
+  ["CPU", "18%", overall.map(v => v / 100), CM_USE, true],
+  ["記憶體", "23 / 24 GB", endAt(series(i => 0.30 + 0.05 * Math.sin(i / 13) + gauss() * 0.012), 0.30), CM_USE],
+  ["磁碟", "讀 1.2 MB/s", endAt(series(i => clamp(0.05 + (rnd() < 0.06 ? rnd() * 0.6 : 0) + 0.5 * bump(i, 33, 3), 0, 1)), 0.08), CM_USE],
+  ["網路", "↓ 384 Kbps", endAt(series(i => clamp(0.1 + gauss() * 0.04 + 0.35 * bump(i, 78, 6), 0, 1)), 0.12), CM_USE],
+  ["GPU", "27%", endAt(series(i => clamp(0.24 + gauss() * 0.05 + 0.4 * bump(i, 35, 3), 0, 1)), 0.27), CM_USE],
+  ["Neural Engine", "閒置", series(i => clamp(0.7 * bump(i, 20, 4) * (0.8 + rnd() * 0.3), 0, 1)).map((v, i) => i > 40 ? 0 : v), CM_USE],
+  ["功耗與散熱", "6.6 W", endAt(series(i => clamp(0.34 + gauss() * 0.03 + 0.45 * bump(i, 34, 4), 0, 1)), 0.36), CM_TMP],
+];
+const nav = document.getElementById("nav");
+navItems.forEach(([nm, v, s, stops, on]) => {
+  const a = document.createElement("a"); if (on) a.className = "on";
+  a.innerHTML = `<div class="row"><span class="nm">${nm}</span><span class="v">${v}</span></div>`;
+  const c = document.createElement("canvas"); const w = 164, h = 12;
+  c.width = w * devicePixelRatio; c.height = h * devicePixelRatio; c.style.width = w + "px"; c.style.height = h + "px";
+  const x = c.getContext("2d"); x.scale(devicePixelRatio, devicePixelRatio);
+  heatRow(x, 0, 0, w, h, s, 0, 1, stops, 2);
+  a.appendChild(c); nav.appendChild(a);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>OSView 系統監看：01 原版延續</title>
+<style>
+  :root {
+    --bg0: #0c1016;
+    --bg1: #10161e;
+    --side: #0d1218;
+    --line: #1b222c;
+    --text: #e6edf3;
+    --dim: #8b96a3;
+    --faint: #5c6773;
+    --cpu: #38bdf8;
+    --ecore: #fbb03b;
+    --mono: "SF Mono", Menlo, "PingFang TC", monospace;
+    --ui: -apple-system, "PingFang TC", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 800px; overflow: hidden; background: #000; }
+  body { font-family: var(--ui); color: var(--text); -webkit-font-smoothing: antialiased; }
+
+  .win {
+    position: relative; width: 1280px; height: 800px; overflow: hidden;
+    background:
+      radial-gradient(900px 500px at 85% 0%, rgba(56,189,248,.07), transparent 70%),
+      radial-gradient(700px 600px at 40% 100%, rgba(45,212,191,.05), transparent 70%),
+      linear-gradient(180deg, var(--bg1), var(--bg0));
+  }
+
+  /* 頂端標題列：紅黃綠按鈕、程式名、兩組設定按鈕 */
+  .titlebar {
+    position: absolute; left: 0; top: 0; width: 1280px; height: 40px;
+    background: #0a0e13; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center;
+  }
+  .lights { display: flex; gap: 8px; margin-left: 14px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.25); }
+  .lights i:nth-child(1) { background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .appname { display: flex; align-items: center; gap: 8px; margin-left: 22px; font-size: 13.5px; color: #cfd8e3; }
+  .appname svg { display: block; }
+  .settings { margin-left: auto; margin-right: 18px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+  .seg { display: flex; background: #161c24; border-radius: 6px; padding: 2px; }
+  .seg b {
+    font-weight: 400; font-family: var(--mono); font-size: 12.5px; color: #c3ccd6;
+    width: 26px; height: 22px; line-height: 22px; text-align: center; border-radius: 4px;
+  }
+  .seg b.on { background: #173446; color: var(--cpu); box-shadow: inset 0 0 0 1px rgba(56,189,248,.35); }
+  .settings .unit { margin-right: 18px; }
+  .settings .unit:last-child { margin-right: 0; }
+
+  /* 左側欄：7 頁縮圖 */
+  .side {
+    position: absolute; left: 0; top: 40px; width: 268px; height: 760px;
+    background: linear-gradient(180deg, rgba(13,18,24,.96), rgba(16,24,30,.96));
+    border-right: 1px solid var(--line);
+  }
+  .nav { position: absolute; left: 10px; width: 248px; height: 56px; border-radius: 8px; }
+  .nav.on { background: rgba(56,189,248,.09); }
+  .nav.on::before { content: ""; position: absolute; left: 0; top: 12px; width: 3px; height: 32px; border-radius: 2px; background: var(--cpu); box-shadow: 0 0 8px var(--cpu); }
+  .nav canvas { position: absolute; left: 12px; top: 8px; width: 64px; height: 40px; border-radius: 4px; }
+  .nav .t { position: absolute; left: 88px; top: 4px; font-size: 15px; color: #eef3f8; white-space: nowrap; }
+  .nav .s { position: absolute; left: 88px; top: 25px; font-family: var(--mono); font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+  .nav .v { position: absolute; left: 88px; top: 39px; font-family: var(--mono); font-size: 11.5px; color: #dfe6ee; font-weight: 700; white-space: nowrap; }
+  .nav .v .ok { color: #4ade80; }
+
+  /* 主畫面 */
+  .main { position: absolute; left: 268px; top: 40px; width: 1012px; height: 760px; }
+  .h1 { position: absolute; left: 28px; top: 18px; font-size: 42px; font-weight: 500; letter-spacing: .5px; color: #eef3f8; }
+  .chip { position: absolute; right: 28px; top: 32px; font-family: var(--mono); font-size: 16px; font-weight: 700; color: #c9d3dd; letter-spacing: .5px; }
+  .legend { position: absolute; left: 28px; top: 84px; width: 956px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+  .legend .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-left: 14px; margin-right: 2px; }
+  .legend .zh { margin-left: 8px; }
+  .legend .max { margin-left: auto; font-family: var(--mono); font-size: 11px; }
+
+  .card {
+    position: absolute; border-radius: 10px; overflow: hidden;
+    background: linear-gradient(180deg, #0b0f15, #090c11);
+  }
+  .card canvas { position: absolute; left: 0; top: 0; }
+  .card .id { position: absolute; left: 9px; top: 7px; font-family: var(--mono); font-size: 12px; font-weight: 700; }
+  .card .hz { position: absolute; top: 8px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .card .pct { position: absolute; right: 9px; top: 7px; font-family: var(--mono); font-size: 12px; font-weight: 700; color: #eef3f8; }
+
+  .ring { position: absolute; left: 28px; top: 542px; width: 172px; height: 172px; }
+  .ring canvas { position: absolute; left: 0; top: 0; }
+  .ring .big { position: absolute; left: 0; width: 172px; top: 52px; text-align: center; font-family: var(--mono); font-size: 40px; font-weight: 700; color: #f2f6fa; }
+  .ring .cap { position: absolute; left: 0; width: 172px; top: 104px; text-align: center; font-size: 12px; color: var(--dim); }
+
+  .stats { position: absolute; left: 228px; top: 522px; }
+  .stat { position: absolute; width: 170px; }
+  .stat .k { font-size: 12.5px; color: var(--dim); white-space: nowrap; }
+  .stat .val { margin-top: 4px; font-family: var(--mono); font-size: 23px; font-weight: 700; color: #f0f4f8; white-space: nowrap; }
+  .stat .val small { font-size: 14px; font-weight: 700; margin-left: 5px; }
+  .stat .sub { margin-top: 1px; font-family: var(--mono); font-size: 11px; color: var(--faint); white-space: nowrap; }
+
+  .spec {
+    position: absolute; right: 28px; top: 522px; width: 246px; padding: 14px 16px;
+    border-radius: 12px; background: rgba(22,28,36,.72); border: 1px solid #1f2731;
+  }
+  .spec table { border-collapse: collapse; width: 100%; }
+  .spec td { font-size: 12.5px; color: #aeb8c3; height: 23px; white-space: nowrap; }
+  .spec td + td { font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: #e9eff5; padding-left: 10px; }
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="appname">
+      <svg width="20" height="14" viewBox="0 0 20 14"><path d="M1 12 L6 5 L10 9 L15 2 L19 6" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      OSView 系統監看
+    </div>
+    <div class="settings">
+      <span>更新頻率</span>
+      <div class="seg"><b>30</b><b>20</b><b>10</b><b>5</b><b class="on">2</b><b>1</b></div>
+      <span class="unit">次/秒</span>
+      <span>曲線速度</span>
+      <div class="seg"><b>30</b><b>20</b><b class="on">10</b><b>5</b><b>4</b><b>2</b><b>1</b></div>
+      <span class="unit">倍</span>
+    </div>
+  </div>
+
+  <div class="side" id="side"></div>
+
+  <div class="main" id="main">
+    <div class="h1">CPU</div>
+    <div class="chip">Apple M4</div>
+    <div class="legend">
+      <span>過去 6 秒的使用率 %</span>
+      <span class="dot" style="background:var(--cpu)"></span><span>P-core × 4</span><span class="zh">效能核心</span>
+      <span class="dot" style="background:var(--ecore)"></span><span>E-core × 6</span><span class="zh">節能核心</span>
+      <span class="max">100%</span>
+    </div>
+
+    <div class="ring">
+      <canvas id="ring" width="212" height="212" style="left:-20px;top:-20px"></canvas>
+      <div class="big">18%</div>
+      <div class="cap">整體使用率</div>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="spec">
+      <table>
+        <tr><td>晶片</td><td>Apple M4</td></tr>
+        <tr><td>機型</td><td>Mac mini</td></tr>
+        <tr><td>核心數目</td><td>10 (4P + 6E)</td></tr>
+        <tr><td>效能核心上限</td><td>4.46 GHz</td></tr>
+        <tr><td>節能核心上限</td><td>2.89 GHz</td></tr>
+        <tr><td>全速 CPU 功耗</td><td>12.6 W</td></tr>
+        <tr><td>統一記憶體</td><td>24 GB</td></tr>
+        <tr><td>作業系統</td><td>macOS 27.2.1</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+// 固定種子亂數：每次開都畫出一樣的曲線
+function rng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// 產生一條像真的使用率曲線：平靜期、雜訊、突波，最後一點落在 target
+function series(seed, n, target, o) {
+  const r = rng(seed);
+  const base = o.base ?? target, noise = o.noise ?? 4, spike = o.spike ?? 0.04, spikeAmp = o.spikeAmp ?? 30;
+  const lo = o.lo ?? 0, hi = o.hi ?? 100;
+  const out = [];
+  let v = base, calm = 0, level = base;
+  for (let i = 0; i < n; i++) {
+    if (r() < 0.03) level = base * (0.55 + r() * 0.9);
+    if (calm > 0) calm--; else if (r() < 0.025) calm = 8 + Math.floor(r() * 18);
+    const amp = calm > 0 ? noise * 0.25 : noise;
+    v += (level - v) * 0.18 + (r() - 0.5) * 2 * amp;
+    let x = v;
+    if (calm === 0 && r() < spike) x += spikeAmp * (0.4 + r() * 0.6);
+    out.push(Math.min(hi, Math.max(lo, x)));
+  }
+  const k = 10, d = target - out[n - 1];
+  for (let i = 0; i < k; i++) {
+    const j = n - k + i;
+    out[j] = Math.min(hi, Math.max(lo, out[j] + d * ((i + 1) / k)));
+  }
+  out[n - 1] = target;
+  return out;
+}
+
+function hexA(hex, a) {
+  const h = hex.replace('#', '');
+  const n = parseInt(h, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// 在 canvas 上畫一條發光曲線＋下方漸層填色
+function drawCurve(ctx, data, x, y, w, h, color, max, opt = {}) {
+  const n = data.length, step = w / (n - 1);
+  const pts = data.map((v, i) => [x + i * step, y + h - (v / max) * h]);
+  const path = new Path2D();
+  path.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < n; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+    const mx = (x0 + x1) / 2;
+    path.bezierCurveTo(mx, y0, mx, y1, x1, y1);
+  }
+  const area = new Path2D(path);
+  area.lineTo(x + w, y + h); area.lineTo(x, y + h); area.closePath();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, hexA(color, opt.fillTop ?? 0.32));
+  g.addColorStop(1, hexA(color, 0));
+  ctx.fillStyle = g; ctx.fill(area);
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = color; ctx.shadowBlur = opt.glow ?? 8;
+  ctx.strokeStyle = color; ctx.lineWidth = opt.lw ?? 1.6;
+  ctx.stroke(path);
+  ctx.shadowBlur = 0; ctx.globalAlpha = 0.9; ctx.lineWidth = (opt.lw ?? 1.6) * 0.5;
+  ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = 0.25; ctx.stroke(path);
+  ctx.restore();
+}
+
+function grid(ctx, w, h, cols, rows, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = 1;
+  for (let i = 1; i < cols; i++) { const x = Math.round(w * i / cols) + .5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let j = 1; j < rows; j++) { const y = Math.round(h * j / rows) + .5; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+}
+
+function mkCanvas(parent, w, h) {
+  const dpr = window.devicePixelRatio || 1;
+  const c = document.createElement('canvas');
+  c.width = w * dpr; c.height = h * dpr; c.style.width = w + 'px'; c.style.height = h + 'px';
+  parent.appendChild(c);
+  const ctx = c.getContext('2d'); ctx.scale(dpr, dpr);
+  return ctx;
+}
+
+// ---- 各核心卡片 ----
+const main = document.getElementById('main');
+const N = 120;
+const pCores = [
+  ['P0', 9, '1.85'], ['P1', 3, '1.98'], ['P2', 1, '1.97'], ['P3', 1, '2.31'],
+];
+const eCores = [
+  ['E0', 52, '2.10'], ['E1', 39, '2.08'], ['E2', 30, '2.07'], ['E3', 20, '2.06'], ['E4', 13, '2.02'], ['E5', 8, '1.97'],
+];
+
+function coreCard(x, y, w, h, [id, pct, ghz], color, seed, isP) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  const glow = isP ? 10 + pct * 0.4 : 6 + pct * 0.45;
+  const ga = isP ? 0.22 + pct / 150 : 0.10 + pct / 160;
+  Object.assign(el.style, {
+    left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px',
+    border: `1px solid ${hexA(color, isP ? 0.55 : 0.28 + pct / 220)}`,
+    boxShadow: `0 0 ${glow}px ${hexA(color, ga)}, inset 0 0 18px ${hexA(color, 0.05)}`,
+  });
+  main.appendChild(el);
+  const ctx = mkCanvas(el, w, h);
+  grid(ctx, w, h, isP ? 8 : 5, 4, 'rgba(255,255,255,0.035)');
+  const data = series(seed, N, pct, isP
+    ? { base: Math.max(pct * 0.8, 1.2), noise: 1.6, spike: 0.05, spikeAmp: 16 }
+    : { base: pct, noise: 3 + pct * 0.12, spike: 0.06, spikeAmp: 14 + pct * 0.5 });
+  drawCurve(ctx, data, 0, 30, w, h - 32, color, 100, { glow: 9, lw: 1.7 });
+  el.insertAdjacentHTML('beforeend',
+    `<span class="id" style="color:${color}">${id}</span>` +
+    `<span class="hz" style="left:${isP ? 62 : 44}px">${ghz} GHz</span>` +
+    `<span class="pct">${pct}%</span>`);
+}
+
+const L = 28, W = 956, G = 12;
+const pw = (W - G * 3) / 4, ew = (W - G * 5) / 6;
+pCores.forEach((c, i) => coreCard(L + i * (pw + G), 110, pw, 196, c, '#38bdf8', 101 + i * 17, true));
+eCores.forEach((c, i) => coreCard(L + i * (ew + G), 318, ew, 172, c, '#fbb03b', 307 + i * 23, false));
+
+// ---- 環形儀表 ----
+(function ring() {
+  const ctx = document.getElementById('ring').getContext('2d');
+  const cx = 106, cy = 106, r = 72;
+  ctx.lineWidth = 13; ctx.lineCap = 'round';
+  ctx.strokeStyle = '#1b222b';
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  const a0 = -Math.PI / 2, a1 = a0 + Math.PI * 2 * 0.18;
+  ctx.save();
+  ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 16; ctx.strokeStyle = '#38bdf8';
+  ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
+  ctx.restore();
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,.35)';
+  ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
+})();
+
+// ---- 統計數字 ----
+const stats = [
+  ['效能核心時脈', '1.90', 'GHz', '上限 4.46 GHz'],
+  ['節能核心時脈', '2.06', 'GHz', '上限 2.89 GHz'],
+  ['CPU 功耗', '2.2', 'W', '全速約 12.6 W'],
+  ['處理程序', '1041', '', ''],
+  ['執行緒', '5301', '', ''],
+  ['運作時間', '3 天 21:34', '', ''],
+  ['效能核心溫度', '58.6', '°C', '最高 62.2 °C', '#38bdf8'],
+  ['節能核心溫度', '54.6', '°C', '最高 59.8 °C', '#fbb03b'],
+  ['平均負載', '2.97 2.87 2.59', '', '1／5／15 分鐘', null, 17],
+];
+const sEl = document.getElementById('stats');
+stats.forEach(([k, v, u, sub, col, fs], i) => {
+  const d = document.createElement('div');
+  d.className = 'stat';
+  d.style.left = (i % 3) * 170 + 'px';
+  d.style.top = Math.floor(i / 3) * 78 + 'px';
+  const style = (col ? `color:${col};text-shadow:0 0 10px ${hexA(col, .55)};` : '') + (fs ? `font-size:${fs}px;padding-top:4px;` : '');
+  d.innerHTML = `<div class="k">${k}</div><div class="val" style="${style}">${v}${u ? `<small>${u}</small>` : ''}</div>` +
+    (sub ? `<div class="sub">${sub}</div>` : '');
+  sEl.appendChild(d);
+});
+
+// ---- 左側欄 7 頁 ----
+const pages = [
+  { t: 'CPU', s: '18%\u2002\u20022.06 GHz', v: '58.6 °C', c: '#38bdf8', d: { base: 18, noise: 5, spike: .06, spikeAmp: 25 }, cur: 18, on: true },
+  { t: '記憶體', s: '23.0 / 24.0 GB', v: '(96%)  壓力 <span class="ok">正常</span>', c: '#a78bfa', d: { base: 95, noise: .4, spike: 0, lo: 90 }, cur: 96 },
+  { t: '磁碟', s: 'SSD (Apple Fabric)', v: '讀 1.2 MB/s  寫 340 KB/s', c: '#4ade80', d: { base: 3, noise: 2, spike: .08, spikeAmp: 45 }, cur: 4 },
+  { t: '網路', s: '乙太網路 en0  1 Gbps', v: '送 356 Kbps  收 384 Kbps', c: '#f472b6', d: { base: 6, noise: 3, spike: .07, spikeAmp: 50 }, cur: 8 },
+  { t: 'GPU', s: 'Apple M4  10 核', v: '27%\u2002\u200250.5 °C', c: '#a3e635', d: { base: 25, noise: 4, spike: .05, spikeAmp: 20 }, cur: 27 },
+  { t: 'Neural Engine', s: '16 核', v: '0 次/秒 (閒置)', c: '#2dd4bf', d: { base: 0, noise: 0, spike: .015, spikeAmp: 60 }, cur: 0 },
+  { t: '功耗與散熱', s: '整機 6.6 W', v: '風扇 1000 rpm', c: '#fb923c', d: { base: 36, noise: 3, spike: .05, spikeAmp: 25, hi: 100 }, cur: 36 },
+];
+const side = document.getElementById('side');
+pages.forEach((p, i) => {
+  const el = document.createElement('div');
+  el.className = 'nav' + (p.on ? ' on' : '');
+  el.style.top = (12 + i * 62) + 'px';
+  side.appendChild(el);
+  const ctx = mkCanvas(el, 64, 40);
+  ctx.fillStyle = '#0a0e13'; ctx.fillRect(0, 0, 64, 40);
+  drawCurve(ctx, series(900 + i * 31, 48, p.cur, p.d), 0, 3, 64, 36, p.c, 100, { glow: 5, lw: 1.2, fillTop: .4 });
+  ctx.strokeStyle = hexA(p.c, .55); ctx.lineWidth = 1; ctx.strokeRect(.5, .5, 63, 39);
+  el.insertAdjacentHTML('beforeend', `<div class="t">${p.t}</div><div class="s">${p.s}</div><div class="v">${p.v}</div>`);
+});
+
+// #region AI-NOTES
+// AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+// 2026-12-10 版面照 reference/dump-admin/Cpu.png 的座標：標題列 40px＋內容 760px＝800，側欄 268px、主區左右各留 28px（內容寬 956）。
+// 2026-12-10 曲線全部同步畫完、不用 requestAnimationFrame：Chrome 無頭截圖會在第一幀就拍，動畫會被拍到一半。
+// 2026-12-10 「過去 6 秒」＝60 秒 ÷ 曲線速度 10 倍，公式出自 reference/rust/core/src/snapshot.rs 的 window_seconds_for；
+//   改選中的倍數時這行說明要一起改。
+// #endregion
+</script>
+</body>
+</html>

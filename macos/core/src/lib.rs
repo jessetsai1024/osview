@@ -1,0 +1,17 @@
+//! OSView Mac 版的取樣層：從 macOS 讀 CPU、記憶體、磁碟、網路、GPU、Neural Engine、功耗與溫度，組成不可變的 Snapshot。
+//! 不碰畫面；畫面端（osview-render）只讀 osview-model 的型別。對外只有 Sampler 與 osview-model 的型別。
+
+mod disks;
+mod engine;
+mod ffi;
+mod gpu;
+mod ioreport;
+mod nics;
+mod sampler;
+mod sensors;
+mod smc;
+mod static_info;
+mod sys;
+
+pub use osview_model::*;
+pub use sampler::Sampler;

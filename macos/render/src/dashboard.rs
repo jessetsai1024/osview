@@ -1,0 +1,323 @@
+//! 整個內容區（標題列以下）的畫面：背景、左側裝置清單（含迷你即時圖）、右側目前選取的頁面。從 Windows Rust 版移植，
+//! 側欄換成 Mac 的七類：CPU、記憶體、磁碟、網路、GPU、Neural Engine、功耗與散熱。
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use osview_model::{keys, window_seconds_for, Snapshot, ALLOWED_SPEEDS, DEFAULT_SPEED};
+use skia_safe::gradient::{shaders, Colors, Gradient, Interpolation};
+use skia_safe::{Canvas, Color, Color4f, Paint, Point, Rect, Size, TileMode};
+
+use crate::gfx::{self, face_for, SeriesStyle, TextAlign};
+use crate::pagekit::ellipsize;
+use crate::pages;
+use crate::smoother::DisplaySmoother;
+use crate::theme::{self, with_alpha, Face};
+use crate::format;
+
+const ITEM_HEIGHT: f32 = 56.0;
+const ITEM_GAP: f32 = 4.0;
+const LIST_TOP: f32 = 14.0;
+const LIST_PAD_X: f32 = 10.0;
+
+/// 頁面種類；與 PageRef::id 一起決定是哪一頁。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageKind {
+    /// CPU 頁。
+    Cpu,
+    /// 記憶體頁。
+    Memory,
+    /// 某顆磁碟，id 是磁碟編號。
+    Disk,
+    /// 某張網卡，id 是 BSD 名稱（例如 en0）。
+    Network,
+    /// GPU 頁（Apple 晶片只有一顆內建 GPU）。
+    Gpu,
+    /// Neural Engine 頁。
+    Ane,
+    /// 功耗與散熱頁。
+    Power,
+}
+
+/// 指向某一頁：種類加識別字（磁碟是編號字串，網卡是 BSD 名稱，其他為空字串）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageRef {
+    pub kind: PageKind,
+    pub id: String,
+}
+
+impl PageRef {
+    /// 【行為】建一個指向某種頁面的參照。
+    pub fn new(kind: PageKind, id: impl Into<String>) -> Self { Self { kind, id: id.into() } }
+}
+
+struct SideItem {
+    page: PageRef,
+    name: String,
+    sub: String,
+    value: String,
+    color: Color,
+    history: Option<Vec<f32>>,
+    max: f32,
+}
+
+/// 【職責】整個內容區（標題列以下）的畫面：背景、左側裝置清單（含迷你即時圖）、右側目前選取的頁面；
+///   也負責側欄的點擊判定與鍵盤切頁。
+/// 【生命週期】主視窗與 --dump 各建一個；selected 會跨影格保留。
+/// 【執行緒】只在繪圖執行緒上用。
+/// 【設計備註】側欄項目每一影格依快照重建（磁碟、網卡數量會變），點擊判定用上一影格畫出來的位置。
+pub struct Dashboard {
+    hit_rects: Vec<(Rect, PageRef)>,
+    hover: Option<Point>,
+    smoother: DisplaySmoother,
+    epoch: Instant,
+    view_source: Option<Arc<Snapshot>>,
+    view: Option<Snapshot>,
+    view_speed: u32,
+    /// 目前選取的頁面；指向已不存在的裝置時，畫面會自動退回 CPU 頁。
+    pub selected: PageRef,
+    /// 曲線前進速度（倍數，ALLOWED_SPEEDS 之一）：曲線涵蓋 60 ÷ 倍數 秒，與取樣頻率無關。
+    /// 下一個影格生效，已收集的歷史不受影響。不在允許清單裡的值會被當成預設值。
+    pub speed: u32,
+}
+
+impl Default for Dashboard {
+    fn default() -> Self { Self::new() }
+}
+
+impl Dashboard {
+    /// 【行為】建立一個選在 CPU 頁、預設前進速度的畫面。
+    pub fn new() -> Self {
+        Self {
+            hit_rects: Vec::new(),
+            hover: None,
+            smoother: DisplaySmoother::default(),
+            epoch: Instant::now(),
+            view_source: None,
+            view: None,
+            view_speed: 0,
+            selected: PageRef::new(PageKind::Cpu, ""),
+            speed: DEFAULT_SPEED,
+        }
+    }
+
+    /// 【行為】畫一整個影格。size 是內容區大小（DIP）；snapshot 為 None 時畫「正在收集資料」。
+    ///   now 用來算曲線平滑捲動的位移（以快照的取樣間隔為單位）與動畫時間；曲線固定比快照時間晚一個取樣間隔，
+    ///   所以快照晚到不到一個間隔時捲動不會停頓。畫面上的數字與 CPU 核心外框亮度是平滑後的顯示值
+    ///   （約 0.5 秒追上取樣值），曲線是真實取樣值；所以每個影格都要呼叫一次，平滑才會照時間前進。
+    pub fn draw(&mut self, c: &Canvas, size: Size, snapshot: Option<&Arc<Snapshot>>, now: Instant) {
+        let time = now.saturating_duration_since(self.epoch).as_secs_f64();
+        let s = snapshot.map(|src| {
+            let speed = if ALLOWED_SPEEDS.contains(&self.speed) { self.speed } else { DEFAULT_SPEED };
+            let same = self.view_source.as_ref().is_some_and(|v| Arc::ptr_eq(v, src));
+            if !same || speed != self.view_speed {
+                self.view = Some(src.with_view(window_seconds_for(speed)));
+                self.view_source = Some(src.clone());
+                self.view_speed = speed;
+            }
+            self.smoother.apply(self.view.as_ref().unwrap(), time)
+        });
+
+        let accent = accent_of(&self.selected);
+        draw_background(c, size, accent);
+        let Some(s) = s else {
+            gfx::text(c, "正在收集資料…", size.width / 2.0, size.height / 2.0 - 12.0, 16.0, theme::TEXT_DIM, Face::Ui, TextAlign::Center);
+            return;
+        };
+
+        // 曲線固定晚一個取樣間隔顯示：資料晚到時曲線照樣等速前進，不會停住再跳一格；最新一點先在右緣外，一個間隔內滑進來
+        let since = now.saturating_duration_since(s.time).as_secs_f64();
+        let frac = ((since * s.samples_per_second as f64) - 1.0).clamp(-1.0, 1.0) as f32;
+        let items = build_items(&s);
+        if !items.iter().any(|i| i.page == self.selected) { self.selected = PageRef::new(PageKind::Cpu, ""); }
+        self.draw_sidebar(c, size, &items, frac);
+
+        let area = Rect::new(theme::SIDEBAR_WIDTH + 28.0, 22.0, size.width - 28.0, size.height - 22.0);
+        c.save();
+        c.clip_rect(Rect::new(theme::SIDEBAR_WIDTH, 0.0, size.width, size.height), None, None);
+        self.draw_page(c, area, &s, frac, time);
+        c.restore();
+    }
+
+    /// 【行為】回傳點在側欄哪一項上；不在任何一項上時回傳 None。用的是上一影格的位置。
+    pub fn hit_test(&self, p: Point) -> Option<PageRef> {
+        self.hit_rects.iter().find(|(r, _)| gfx::contains(*r, p)).map(|(_, page)| page.clone())
+    }
+
+    /// 【行為】記下滑鼠位置給懸停效果用；離開內容區時傳 None。
+    pub fn set_hover(&mut self, p: Option<Point>) { self.hover = p; }
+
+    /// 【行為】依側欄順序往上（delta 為負）或往下切換選取頁；到頭時停住不循環。
+    pub fn step(&mut self, delta: i32) {
+        if self.hit_rects.is_empty() { return; }
+        let i = self.hit_rects.iter().position(|(_, p)| *p == self.selected).unwrap_or(0) as i32;
+        let i = (i + delta).clamp(0, self.hit_rects.len() as i32 - 1) as usize;
+        self.selected = self.hit_rects[i].1.clone();
+    }
+
+    fn draw_page(&self, c: &Canvas, a: Rect, s: &Snapshot, frac: f32, time: f64) {
+        let id = &self.selected.id;
+        match self.selected.kind {
+            PageKind::Cpu => pages::cpu::draw(c, a, s, frac),
+            PageKind::Memory => pages::memory::draw(c, a, s, frac),
+            PageKind::Disk => {
+                if let Some(d) = s.disks.iter().find(|d| d.index.to_string() == *id) { pages::disk::draw(c, a, s, d, frac) }
+            }
+            PageKind::Network => {
+                if let Some(n) = s.nics.iter().find(|n| n.key == *id) { pages::network::draw(c, a, s, n, frac) }
+            }
+            PageKind::Gpu => {
+                if let Some(g) = &s.gpu { pages::gpu::draw(c, a, s, g, frac) }
+            }
+            PageKind::Ane => {
+                if let Some(n) = &s.ane { pages::ane::draw(c, a, s, n, frac, time) }
+            }
+            PageKind::Power => pages::power::draw(c, a, s, frac),
+        }
+    }
+
+    fn draw_sidebar(&mut self, c: &Canvas, size: Size, items: &[SideItem], frac: f32) {
+        let mut p = Paint::default();
+        p.set_color(with_alpha(theme::WHITE, 0.025));
+        c.draw_rect(Rect::new(0.0, 0.0, theme::SIDEBAR_WIDTH, size.height), &p);
+        p.set_color(with_alpha(theme::WHITE, 0.05));
+        p.set_stroke_width(1.0);
+        c.draw_line((theme::SIDEBAR_WIDTH - 0.5, 0.0), (theme::SIDEBAR_WIDTH - 0.5, size.height), &p);
+
+        self.hit_rects.clear();
+        let mut y = LIST_TOP;
+        for it in items {
+            let r = Rect::new(LIST_PAD_X, y, theme::SIDEBAR_WIDTH - LIST_PAD_X, y + ITEM_HEIGHT);
+            self.hit_rects.push((r, it.page.clone()));
+            if it.page == self.selected {
+                gfx::fill_round(c, r, 10.0, with_alpha(it.color, 0.10));
+                c.save();
+                gfx::clip_round(c, r, 10.0);
+                let mut bar = Paint::default();
+                bar.set_color(it.color);
+                c.draw_rect(Rect::new(r.left, r.top, r.left + 3.0, r.bottom), &bar);
+                c.restore();
+            } else if self.hover.is_some_and(|h| gfx::contains(r, h)) {
+                gfx::fill_round(c, r, 10.0, with_alpha(theme::WHITE, 0.05));
+            }
+
+            let spark = Rect::new(r.left + 12.0, r.top + 8.0, r.left + 12.0 + 64.0, r.top + 8.0 + 40.0);
+            gfx::fill_round(c, spark, 4.0, with_alpha(theme::BLACK, 0.35));
+            gfx::stroke_round(c, spark, 4.0, with_alpha(it.color, 0.35), 1.0);
+            gfx::series(c, spark.with_inset((1.0, 1.0)), it.history.as_deref(), it.max, it.color, frac,
+                SeriesStyle { fill: true, glow: false, dashed: false, width: 1.3 });
+
+            let tx = spark.right + 12.0;
+            let tw = r.right - 8.0 - tx;
+            gfx::text(c, &ellipsize(&it.name, 15.0, Face::Ui, tw), tx, r.top + 4.0, 15.0, theme::TEXT_STRONG, Face::Ui, TextAlign::Left);
+            let sub_face = face_for(&it.sub, false);
+            gfx::text(c, &ellipsize(&it.sub, 12.0, sub_face, tw), tx, r.top + 24.0, 12.0, theme::TEXT_DIM, sub_face, TextAlign::Left);
+            if !it.value.is_empty() {
+                let vf = face_for(&it.value, false);
+                gfx::text(c, &ellipsize(&it.value, 12.0, vf, tw), tx, r.top + 39.0, 12.0, theme::TEXT_SOFT, vf, TextAlign::Left);
+            }
+            y += ITEM_HEIGHT + ITEM_GAP;
+        }
+    }
+}
+
+fn hist(s: &Snapshot, key: &str) -> Option<Vec<f32>> { s.history(key).map(<[f32]>::to_vec) }
+
+/// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、記憶體、各顆磁碟、各張網卡、GPU、Neural Engine、功耗與散熱。
+///   GPU 與 Neural Engine 讀不到時不列。給 --dump 決定要畫哪幾頁用。
+pub fn page_list(s: &Snapshot) -> Vec<PageRef> {
+    build_items(s).into_iter().map(|i| i.page).collect()
+}
+
+fn build_items(s: &Snapshot) -> Vec<SideItem> {
+    let mut list = vec![
+        SideItem {
+            page: PageRef::new(PageKind::Cpu, ""),
+            name: "CPU".into(),
+            sub: format!("{:.0}%　{}", s.cpu.total, format::ghz(s.cpu.p_cluster_mhz.or(s.cpu.e_cluster_mhz))),
+            value: s.cpu.p_temp.map(|t| format!("{:.1} °C", t.avg)).unwrap_or_default(),
+            color: theme::P_CORE,
+            history: hist(s, keys::CPU_TOTAL),
+            max: 100.0,
+        },
+        SideItem {
+            page: PageRef::new(PageKind::Memory, ""),
+            name: "記憶體".into(),
+            sub: format!("{} / {} GB", format::gb(s.memory.used()), format::gb(s.memory.total)),
+            value: format!("({:.0}%)　壓力 {}", s.memory.percent(), pages::memory::pressure_name(s.memory.pressure)),
+            color: theme::MEMORY,
+            history: hist(s, keys::MEMORY_PERCENT),
+            max: 100.0,
+        },
+    ];
+    for d in &s.disks {
+        let sub = if d.model.is_empty() { pages::disk::kind_text(d) } else { d.model.clone() };
+        list.push(SideItem { page: PageRef::new(PageKind::Disk, d.index.to_string()), name: format!("磁碟 {}", d.index), sub,
+            value: format!("讀 {}　寫 {}", format::rate(d.read_bps), format::rate(d.write_bps)),
+            color: theme::DISK, history: hist(s, &keys::disk_active(d.index)), max: 100.0 });
+    }
+    for n in &s.nics {
+        let recv = s.history(&keys::nic_recv(&n.key));
+        let send = s.history(&keys::nic_send(&n.key));
+        // 迷你圖畫收送較大者，刻度跟著整條歷史的峰值走
+        let both: Option<Vec<f32>> = match (recv, send) {
+            (None, None) => None,
+            (Some(a), None) | (None, Some(a)) => Some(a.to_vec()),
+            (Some(a), Some(b)) => Some(a.iter().zip(b).map(|(&x, &y)| if x.is_nan() { y } else if y.is_nan() { x } else { x.max(y) }).collect()),
+        };
+        let peak = both.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
+        let max = (format::nice_max(peak as f64 * 8.0, 100_000.0) / 8.0) as f32;
+        list.push(SideItem { page: PageRef::new(PageKind::Network, n.key.clone()), name: pages::network::kind_name(n.kind).into(),
+            sub: format!("{}　{}", pages::network::display_name(&n.name), n.key), value: format!("送 {}　收 {}", format::bits(n.send_bps), format::bits(n.recv_bps)),
+            color: theme::NETWORK, history: both, max });
+    }
+    if let Some(g) = &s.gpu {
+        let value = match g.temp { Some(t) => format!("{:.0}%　{:.1} °C", g.usage, t.avg), None => format!("{:.0}%", g.usage) };
+        list.push(SideItem { page: PageRef::new(PageKind::Gpu, ""), name: "GPU".into(), sub: pages::gpu::chip_text(s),
+            value, color: theme::GPU, history: hist(s, keys::GPU_USAGE), max: 100.0 });
+    }
+    if let Some(a) = &s.ane {
+        let h = hist(s, keys::ANE_ACTIVITY);
+        let max = pages::ane::scale(h.as_deref());
+        list.push(SideItem { page: PageRef::new(PageKind::Ane, ""), name: "Neural Engine".into(), sub: s.static_info.cpu.name.clone(),
+            value: format!("{:.0} 次/秒（{}）", a.interrupts_per_sec, if a.busy() { "運作中" } else { "閒置" }),
+            color: theme::NPU, history: h, max });
+    }
+    let p = &s.power;
+    let h = hist(s, keys::POWER_SYSTEM);
+    let max = pages::power::watt_scale(h.as_deref());
+    list.push(SideItem { page: PageRef::new(PageKind::Power, ""), name: "功耗與散熱".into(), sub: format!("整機 {}", format::watts(p.system_w)),
+        value: p.fan_rpm.map(|r| format!("風扇 {r:.0} rpm")).unwrap_or_else(|| pages::power::thermal_name(p.thermal).to_string()),
+        color: theme::POWER, history: h, max });
+    list
+}
+
+fn accent_of(p: &PageRef) -> Color {
+    match p.kind {
+        PageKind::Memory => theme::MEMORY,
+        PageKind::Disk => theme::DISK,
+        PageKind::Network => theme::NETWORK,
+        PageKind::Ane => theme::NPU,
+        PageKind::Gpu => theme::GPU,
+        PageKind::Power => theme::POWER,
+        PageKind::Cpu => theme::P_CORE,
+    }
+}
+
+fn draw_background(c: &Canvas, size: Size, accent: Color) {
+    c.clear(theme::BACKGROUND);
+    // 右上角帶目前頁面代表色的光暈、左下角淡淡的青色，仿 mockup 的兩個 radial-gradient
+    let full = Rect::from_wh(size.width, size.height);
+    for (center, radius, color, alpha) in [
+        ((size.width * 0.85, -size.height * 0.1), size.width * 0.6, accent, 0.13),
+        ((size.width * 0.1, size.height * 1.1), size.width * 0.45, theme::P_CORE, 0.06),
+    ] {
+        let colors = [Color4f::from(with_alpha(color, alpha)), Color4f::from(with_alpha(color, 0.0))];
+        let grad = Gradient::new(Colors::new(&colors, None, TileMode::Clamp, None), Interpolation::default());
+        if let Some(sh) = shaders::radial_gradient((center, radius), &grad, None) {
+            let mut p = Paint::default();
+            p.set_shader(sh);
+            c.draw_rect(full, &p);
+        }
+    }
+}

@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>OSView：霓虹合成波</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1280px; height: 800px; overflow: hidden; background: #000; }
+  * { box-sizing: border-box; }
+  :root {
+    --pink: #ff2fb4;
+    --cyan: #33f0ff;
+    --orange: #ff8a1f;
+    --violet: #b48cff;
+    --ink: #fff4fd;
+    --panel: rgba(22, 4, 48, 0.78);
+    --mono: "SF Mono", Menlo, monospace;
+    --zh: "PingFang TC", -apple-system, sans-serif;
+  }
+  .win {
+    position: relative; width: 1280px; height: 800px; overflow: hidden;
+    border-radius: 12px; font-family: var(--zh); color: var(--ink);
+    background: linear-gradient(180deg,
+      #07021a 0%, #140433 12%, #2f0757 22%, #5a0f72 29%, #9a1c7c 34.5%, #e0307f 38.5%, #ff5a7a 41.25%,
+      #2a0640 41.25%, #12032c 52%, #0a021c 100%);
+  }
+  svg.layer { position: absolute; left: 0; top: 0; }
+
+  /* 標題列 */
+  .titlebar { position: absolute; left: 0; top: 0; width: 1280px; height: 40px; display: flex; align-items: center; }
+  .lights { display: flex; gap: 8px; margin-left: 16px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .brand {
+    margin-left: 22px; font: italic 900 17px/1 -apple-system, "Helvetica Neue", sans-serif; letter-spacing: 3px;
+    background: linear-gradient(180deg, #ffffff 0%, #a9c8ff 45%, #2a1250 52%, #ff9de2 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .machine { margin-left: auto; margin-right: 22px; font-size: 12px; color: rgba(225, 200, 255, 0.62); letter-spacing: 0.5px; }
+  .machine b { font-family: var(--mono); font-weight: 500; color: rgba(240, 220, 255, 0.85); }
+
+  /* 導覽：七塊霓虹招牌 */
+  .nav { position: absolute; left: 40px; top: 50px; display: flex; gap: 10px; }
+  .tab {
+    height: 38px; padding: 0 14px; border-radius: 7px; display: flex; align-items: center; gap: 9px;
+    border: 1px solid rgba(190, 150, 255, 0.22); color: rgba(205, 175, 255, 0.5); font-size: 14px;
+    background: rgba(20, 4, 44, 0.35);
+  }
+  .tab small { font-family: var(--mono); font-size: 11px; color: rgba(205, 175, 255, 0.4); }
+  .tab.on {
+    border: 2px solid var(--pink); color: #fff; background: rgba(60, 4, 70, 0.55);
+    text-shadow: 0 0 6px var(--pink), 0 0 14px var(--pink);
+    box-shadow: 0 0 10px rgba(255, 47, 180, 0.8), 0 0 26px rgba(255, 47, 180, 0.45), inset 0 0 12px rgba(255, 47, 180, 0.45);
+  }
+  .tab.on small { color: #ffd2f1; }
+
+  /* 主視覺 */
+  .hero { position: absolute; left: 40px; top: 108px; width: 370px; }
+  .chrome {
+    font: italic 900 108px/0.9 -apple-system, "Helvetica Neue", sans-serif; letter-spacing: -3px;
+    background: linear-gradient(180deg, #ffffff 0%, #d6e6ff 22%, #6f8fd6 47%, #170733 50%, #3c1360 55%, #ff6fcf 80%, #fff0fa 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    -webkit-text-stroke: 1px rgba(255, 255, 255, 0.55);
+    filter: drop-shadow(0 0 14px rgba(255, 60, 200, 0.55)) drop-shadow(0 3px 0 #2b0a4a);
+    padding-right: 10px;
+  }
+  .sub { margin-top: 8px; font-size: 13px; color: rgba(235, 210, 255, 0.75); letter-spacing: 1px; }
+  .big { margin-top: 10px; display: flex; align-items: baseline; gap: 14px; }
+  .big .num {
+    font: 700 74px/1 var(--mono); color: #eaffff;
+    text-shadow: 0 0 6px var(--cyan), 0 0 18px var(--cyan), 0 0 36px rgba(51, 240, 255, 0.6);
+  }
+  .big .num span { font-size: 40px; }
+  .big .lbl { font-size: 13px; line-height: 1.5; color: rgba(235, 215, 255, 0.82); }
+  .axis-lbl { position: absolute; font: 11px var(--mono); color: rgba(255, 220, 245, 0.55); }
+
+  /* 核心列 */
+  .groups { position: absolute; left: 40px; top: 346px; width: 1200px; display: flex; gap: 22px; }
+  .group { display: flex; flex-direction: column; gap: 6px; }
+  .ghead { height: 20px; display: flex; align-items: baseline; gap: 12px; font-size: 13px; white-space: nowrap; }
+  .ghead b { font-weight: 600; }
+  .ghead .m { font-family: var(--mono); font-size: 12px; color: rgba(235, 215, 255, 0.75); }
+  .ghead .m em { font-style: normal; color: #fff; }
+  .g-e .ghead b { color: var(--cyan); text-shadow: 0 0 8px rgba(51, 240, 255, 0.7); }
+  .g-p .ghead b { color: var(--orange); text-shadow: 0 0 8px rgba(255, 138, 31, 0.7); }
+  .cards { display: flex; gap: 8px; }
+  .core {
+    position: relative; width: 111px; height: 132px; border-radius: 8px; background: var(--panel);
+    border: 1px solid rgba(51, 240, 255, 0.35); box-shadow: inset 0 0 14px rgba(51, 240, 255, 0.08);
+  }
+  .g-p .core { border-color: rgba(255, 138, 31, 0.4); box-shadow: inset 0 0 14px rgba(255, 138, 31, 0.08); }
+  .core .id { position: absolute; left: 9px; top: 7px; font: 600 13px var(--mono); color: var(--cyan); }
+  .g-p .core .id { color: var(--orange); }
+  .core .pct { position: absolute; right: 9px; top: 6px; font: 700 15px var(--mono); color: #fff; }
+  .core .clk { position: absolute; left: 9px; bottom: 6px; font: 11px var(--mono); color: rgba(235, 215, 255, 0.7); }
+  .core svg { position: absolute; left: 0; top: 28px; }
+
+  /* 下方三面板 */
+  .panels { position: absolute; left: 40px; top: 524px; width: 1200px; display: flex; gap: 16px; }
+  .panel {
+    position: relative; flex: 1; height: 212px; border-radius: 10px; background: var(--panel);
+    border: 1px solid rgba(180, 140, 255, 0.35); padding: 14px 18px;
+  }
+  .panel h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: #ffd6f3; letter-spacing: 1px; }
+  .trow { display: grid; grid-template-columns: 70px 1fr 120px; align-items: center; gap: 10px; height: 34px; }
+  .trow .k { font-size: 13px; color: rgba(235, 215, 255, 0.85); }
+  .trow .v { font: 12px var(--mono); color: rgba(235, 215, 255, 0.7); text-align: right; }
+  .trow .v em { font-style: normal; font-size: 15px; color: #fff; }
+  .tube { position: relative; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); }
+  .tube i { position: absolute; left: 0; top: -1px; bottom: -1px; border-radius: 5px; }
+  .tube b { position: absolute; top: -4px; width: 2px; height: 16px; background: #fff; box-shadow: 0 0 6px #fff; }
+  .scale { display: flex; justify-content: space-between; margin: 4px 0 0 80px; width: calc(100% - 210px); font: 10px var(--mono); color: rgba(235, 215, 255, 0.45); }
+  .legend { margin-top: 6px; font-size: 11px; color: rgba(235, 215, 255, 0.6); }
+
+  .pw { display: flex; gap: 16px; align-items: center; }
+  .pw .w { font: 700 46px/1 var(--mono); color: #fff3e6; text-shadow: 0 0 8px var(--orange), 0 0 22px rgba(255, 138, 31, 0.7); }
+  .pw .w span { font-size: 22px; }
+  .pw .note { font-size: 12px; line-height: 1.6; color: rgba(235, 215, 255, 0.75); }
+  .pw .note b { font-family: var(--mono); color: #fff; font-weight: 500; }
+
+  .stats { display: grid; grid-template-columns: 1fr 1fr; row-gap: 16px; column-gap: 12px; }
+  .stat .k { font-size: 12px; color: rgba(235, 215, 255, 0.7); }
+  .stat .v { margin-top: 3px; font: 600 24px/1.1 var(--mono); color: #fff; text-shadow: 0 0 10px rgba(180, 140, 255, 0.8); }
+  .stat .v small { font-size: 14px; color: rgba(235, 215, 255, 0.8); }
+
+  /* 設定列 */
+  .settings { position: absolute; left: 40px; top: 752px; width: 1200px; height: 34px; display: flex; align-items: center; gap: 28px; }
+  .seg { display: flex; align-items: center; gap: 10px; }
+  .seg .k { font-size: 13px; color: rgba(235, 215, 255, 0.85); }
+  .seg .opts { display: flex; border: 1px solid rgba(180, 140, 255, 0.45); border-radius: 6px; overflow: hidden; background: rgba(16, 3, 36, 0.8); }
+  .seg .opts span { padding: 0 9px; height: 26px; line-height: 26px; font: 12px var(--mono); color: rgba(225, 200, 255, 0.6); border-left: 1px solid rgba(180, 140, 255, 0.2); }
+  .seg .opts span:first-child { border-left: 0; }
+  .seg .opts span.on { color: #fff; background: linear-gradient(180deg, #ff4fc4, #a3127a); text-shadow: 0 0 6px #fff; box-shadow: 0 0 12px rgba(255, 47, 180, 0.9); }
+  .seg .unit { font-size: 12px; color: rgba(235, 215, 255, 0.6); }
+  .stamp { margin-left: auto; font: 11px var(--mono); color: rgba(235, 215, 255, 0.45); }
+</style>
+</head>
+<body>
+<div class="win">
+  <!-- 夜空、太陽、透視格線、整體使用率山脈：全部畫在這一層 -->
+  <svg class="layer" id="scene" width="1280" height="800"></svg>
+
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="brand">OSVIEW</div>
+    <div class="machine">Mac mini（M4）　macOS <b>27.2.1</b>　24 GB 統一記憶體</div>
+  </div>
+
+  <div class="nav">
+    <div class="tab on">CPU <small>18%</small></div>
+    <div class="tab">記憶體 <small>23 GB</small></div>
+    <div class="tab">磁碟 <small>1.2 MB/s</small></div>
+    <div class="tab">網路 <small>384 Kbps</small></div>
+    <div class="tab">GPU <small>27%</small></div>
+    <div class="tab">Neural Engine <small>閒置</small></div>
+    <div class="tab">功耗與散熱 <small>6.6 W</small></div>
+  </div>
+
+  <div class="hero">
+    <div class="chrome">CPU</div>
+    <div class="sub">Apple M4　4 顆效能核心＋6 顆節能核心</div>
+    <div class="big">
+      <div class="num">18<span>%</span></div>
+      <div class="lbl">整體使用率<br>右邊山脈是過去 60 秒</div>
+    </div>
+  </div>
+  <div class="axis-lbl" style="left:1206px; top:112px;">100%</div>
+  <div class="axis-lbl" style="left:1214px; top:214px;">50%</div>
+  <div class="axis-lbl" style="left:452px; top:312px;">60 秒前</div>
+  <div class="axis-lbl" style="left:1200px; top:312px;">現在</div>
+
+  <div class="groups">
+    <div class="group g-e">
+      <div class="ghead"><b>節能核心 × 6</b>
+        <span class="m">叢集 <em>2.06</em> GHz／上限 2.89</span>
+        <span class="m">溫度 平均 <em>54.6</em>°C　最高 <em>59.8</em>°C</span></div>
+      <div class="cards" id="ecores"></div>
+    </div>
+    <div class="group g-p">
+      <div class="ghead"><b>效能核心 × 4</b>
+        <span class="m">叢集 <em>1.90</em> GHz／上限 4.46</span>
+        <span class="m">平均 <em>58.6</em>°C　最高 <em>62.2</em>°C</span></div>
+      <div class="cards" id="pcores"></div>
+    </div>
+  </div>
+
+  <div class="panels">
+    <div class="panel">
+      <h3>核心溫度</h3>
+      <div class="trow"><span class="k">效能核心</span>
+        <div class="tube"><i style="width:41%; background:linear-gradient(90deg,#ff3fb0,#ff8a1f); box-shadow:0 0 10px #ff8a1f;"></i><b style="left:46.0%"></b></div>
+        <span class="v">平均 <em>58.6</em>°C</span></div>
+      <div class="trow"><span class="k">節能核心</span>
+        <div class="tube"><i style="width:35.1%; background:linear-gradient(90deg,#7a5cff,#33f0ff); box-shadow:0 0 10px #33f0ff;"></i><b style="left:42.6%"></b></div>
+        <span class="v">平均 <em>54.6</em>°C</span></div>
+      <div class="scale"><span>30°</span><span>65°</span><span>100°C</span></div>
+      <div class="legend">白色刻度是最高溫：效能核心 62.2 °C、節能核心 59.8 °C</div>
+      <svg id="temps" width="352" height="34" style="position:absolute; left:18px; bottom:10px;"></svg>
+    </div>
+    <div class="panel">
+      <h3>CPU 功耗</h3>
+      <div class="pw">
+        <div class="w">2.2<span> W</span></div>
+        <div class="note">全速時約 <b>12.6 W</b><br>現在用掉全速的 17%</div>
+      </div>
+      <svg id="power" width="352" height="86" style="position:absolute; left:18px; bottom:14px;"></svg>
+    </div>
+    <div class="panel">
+      <h3>系統</h3>
+      <div class="stats">
+        <div class="stat"><div class="k">處理程序</div><div class="v">1041</div></div>
+        <div class="stat"><div class="k">執行緒</div><div class="v">5301</div></div>
+        <div class="stat"><div class="k">平均負載（1／5／15 分）</div><div class="v">2.97 <small>2.87 2.59</small></div></div>
+        <div class="stat"><div class="k">運作時間</div><div class="v">3<small> 天 </small>21:34</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="settings">
+    <div class="seg"><span class="k">更新頻率</span>
+      <div class="opts"><span>30</span><span>20</span><span>10</span><span>5</span><span class="on">2</span><span>1</span></div>
+      <span class="unit">次/秒</span></div>
+    <div class="seg"><span class="k">曲線速度</span>
+      <div class="opts"><span>30</span><span>20</span><span class="on">10</span><span>5</span><span>4</span><span>2</span><span>1</span></div>
+      <span class="unit">倍</span></div>
+    <div class="stamp">每格曲線＝最近 60 秒，最新在右</div>
+  </div>
+</div>
+
+<script>
+// 固定種子亂數：每次開啟畫面都一樣
+function rng(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+// 產生像真的使用率歷史：有雜訊、偶發突波、平靜期，最後一點收斂到現值
+function series(seed, n, now, lo = 0, hi = 100) {
+  const r = rng(seed); const out = []; let v = now; let calm = 0;
+  for (let i = 0; i < n; i++) {
+    if (calm > 0) { calm--; v += (now * 0.5 - v) * 0.25 + (r() - 0.5) * now * 0.12; }
+    else {
+      if (r() < 0.05) calm = 6 + (r() * 14 | 0);
+      v += (now - v) * 0.18 + (r() - 0.5) * Math.max(now, 4) * 0.7;
+      if (r() < 0.06) v += r() * Math.max(now, 6) * 2.2;
+    }
+    v = Math.min(hi, Math.max(lo, v)); out.push(v);
+  }
+  const tail = 6;
+  for (let i = 0; i < tail; i++) { const k = (i + 1) / tail; const j = n - tail + i; out[j] = out[j] * (1 - k) + now * k; }
+  return out;
+}
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function linePath(vals, x0, y0, w, h, max) {
+  return vals.map((v, i) => (i ? 'L' : 'M') + (x0 + i * w / (vals.length - 1)).toFixed(1) + ' ' + (y0 + h - v / max * h).toFixed(1)).join(' ');
+}
+function glowDefs(svg, id, blur) {
+  const defs = el('defs', {}, svg);
+  const f = el('filter', { id, x: '-20%', y: '-60%', width: '140%', height: '220%' }, defs);
+  el('feGaussianBlur', { stdDeviation: blur }, f);
+  return defs;
+}
+// 一條霓虹線：外層模糊光暈＋本色線＋白色芯
+function neon(svg, d, color, filterId, width = 2) {
+  el('path', { d, fill: 'none', stroke: color, 'stroke-width': width * 3, opacity: 0.75, filter: `url(#${filterId})`, 'stroke-linejoin': 'round' }, svg);
+  el('path', { d, fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linejoin': 'round' }, svg);
+  el('path', { d, fill: 'none', stroke: '#fff', 'stroke-width': width * 0.35, opacity: 0.8, 'stroke-linejoin': 'round' }, svg);
+}
+
+// ---- 場景 ----
+const scene = document.getElementById('scene');
+const HZ = 330; // 地平線 y
+const defs = glowDefs(scene, 'g8', 5);
+const sunG = el('linearGradient', { id: 'sun', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+el('stop', { offset: '0', 'stop-color': '#fff27a' }, sunG);
+el('stop', { offset: '0.45', 'stop-color': '#ffa63d' }, sunG);
+el('stop', { offset: '1', 'stop-color': '#ff2f8e' }, sunG);
+const mtnG = el('linearGradient', { id: 'mtn', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+el('stop', { offset: '0', 'stop-color': '#2a0750', 'stop-opacity': 0.95 }, mtnG);
+el('stop', { offset: '1', 'stop-color': '#12032c', 'stop-opacity': 1 }, mtnG);
+const sunGlow = el('radialGradient', { id: 'sunglow' }, defs);
+el('stop', { offset: '0.55', 'stop-color': '#ff4f9a', 'stop-opacity': 0.5 }, sunGlow);
+el('stop', { offset: '1', 'stop-color': '#ff4f9a', 'stop-opacity': 0 }, sunGlow);
+// 太陽的橫紋缺口（越往下越粗）
+const mask = el('mask', { id: 'stripes' }, defs);
+el('rect', { x: 0, y: 0, width: 1280, height: 800, fill: '#fff' }, mask);
+for (let i = 0; i < 7; i++) {
+  const y = 232 + i * 14 + i * i * 0.6; const h = 1.5 + i * 1.6;
+  el('rect', { x: 0, y, width: 1280, height: h, fill: '#000' }, mask);
+}
+// 星星
+const rs = rng(7);
+for (let i = 0; i < 70; i++) {
+  el('circle', { cx: (rs() * 1280).toFixed(0), cy: (40 + rs() * 230).toFixed(0), r: (rs() * 1.1 + 0.3).toFixed(2), fill: '#fff', opacity: (0.25 + rs() * 0.6).toFixed(2) }, scene);
+}
+const SX = 880, SR = 150;
+const clip = el('clipPath', { id: 'sky' }, defs);
+el('rect', { x: 0, y: 0, width: 1280, height: HZ }, clip);
+el('circle', { cx: SX, cy: HZ, r: SR * 1.6, fill: 'url(#sunglow)', 'clip-path': 'url(#sky)' }, scene);
+el('circle', { cx: SX, cy: HZ, r: SR, fill: 'url(#sun)', mask: 'url(#stripes)', 'clip-path': 'url(#sky)' }, scene);
+// 地平線下方的反光
+const refl = el('linearGradient', { id: 'refl', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+el('stop', { offset: '0', 'stop-color': '#ff3f9e', 'stop-opacity': 0.45 }, refl);
+el('stop', { offset: '1', 'stop-color': '#ff3f9e', 'stop-opacity': 0 }, refl);
+el('rect', { x: 0, y: HZ, width: 1280, height: 120, fill: 'url(#refl)' }, scene);
+
+// 圖表格線（天空上淡淡的水平參考線）
+const CX0 = 440, CX1 = 1240, CTOP = 120, CH = HZ - CTOP;
+[0.5, 1].forEach(p => el('line', { x1: CX0, x2: CX1, y1: HZ - CH * p, y2: HZ - CH * p, stroke: '#ffd0f0', 'stroke-opacity': 0.18, 'stroke-dasharray': '2 6' }, scene));
+
+// 整體使用率：畫成太陽前面的山脈剪影
+const total = series(1804, 120, 18, 2, 100);
+const d = linePath(total, CX0, CTOP, CX1 - CX0, CH, 100);
+el('path', { d: d + ` L ${CX1} ${HZ} L ${CX0} ${HZ} Z`, fill: 'url(#mtn)' }, scene);
+neon(scene, d, '#ff2fb4', 'g8', 2.4);
+const lastY = HZ - total[total.length - 1] / 100 * CH;
+el('circle', { cx: CX1, cy: lastY, r: 9, fill: '#33f0ff', opacity: 0.5, filter: 'url(#g8)' }, scene);
+el('circle', { cx: CX1, cy: lastY, r: 3.5, fill: '#fff' }, scene);
+
+// 地平線＋透視格線
+el('rect', { x: 0, y: HZ - 1, width: 1280, height: 3, fill: '#ff6fd0', filter: 'url(#g8)' }, scene);
+el('line', { x1: 0, x2: 1280, y1: HZ, y2: HZ, stroke: '#ffd6f4', 'stroke-width': 1.2 }, scene);
+const VP = 640;
+for (let i = -24; i <= 24; i++) {
+  const xb = VP + i * 90;
+  el('line', { x1: VP + i * 6, y1: HZ, x2: xb, y2: 800, stroke: '#ff2fb4', 'stroke-opacity': 0.55, 'stroke-width': 1.2 }, scene);
+}
+for (let k = 1; k < 18; k++) {
+  const y = HZ + Math.pow(k / 17, 2.1) * (800 - HZ);
+  el('line', { x1: 0, x2: 1280, y1: y, y2: y, stroke: '#ff2fb4', 'stroke-opacity': 0.3 + k * 0.02, 'stroke-width': 1 }, scene);
+}
+
+// ---- 各核心卡片 ----
+const cores = [
+  ['E0', 52, 2.10, 'e'], ['E1', 39, 2.05, 'e'], ['E2', 30, 2.02, 'e'], ['E3', 20, 1.99, 'e'], ['E4', 13, 1.97, 'e'], ['E5', 8, 2.08, 'e'],
+  ['P0', 9, 1.85, 'p'], ['P1', 3, 1.98, 'p'], ['P2', 1, 1.97, 'p'], ['P3', 1, 2.31, 'p'],
+];
+cores.forEach(([id, pct, clk, kind], idx) => {
+  const box = document.createElement('div'); box.className = 'core';
+  box.innerHTML = `<span class="id">${id}</span><span class="pct">${pct}%</span><span class="clk">${clk.toFixed(2)} GHz</span>`;
+  const svg = el('svg', { width: 112, height: 78 }, box);
+  const fid = 'gc' + idx; glowDefs(svg, fid, 2.2);
+  const col = kind === 'e' ? '#33f0ff' : '#ff8a1f';
+  for (let g = 1; g < 4; g++) el('line', { x1: 6, x2: 106, y1: 4 + g * 17.5, y2: 4 + g * 17.5, stroke: col, 'stroke-opacity': 0.1 }, svg);
+  const vals = series(300 + idx * 17, 60, pct, 0, 100);
+  const dd = linePath(vals, 6, 4, 100, 70, 100);
+  el('path', { d: dd + ' L 106 74 L 6 74 Z', fill: col, 'fill-opacity': 0.12 }, svg);
+  neon(svg, dd, col, fid, 1.5);
+  document.getElementById(kind === 'e' ? 'ecores' : 'pcores').appendChild(box);
+});
+
+// ---- 功耗小曲線 ----
+const pw = document.getElementById('power');
+glowDefs(pw, 'gp', 3);
+const pv = series(77, 90, 2.2, 0.6, 12.6);
+el('line', { x1: 0, x2: 352, y1: 4, y2: 4, stroke: '#ff8a1f', 'stroke-opacity': 0.35, 'stroke-dasharray': '3 5' }, pw);
+const pt = el('text', { x: 350, y: 16, 'text-anchor': 'end', fill: 'rgba(255,220,190,.6)', 'font-size': 10, 'font-family': 'SF Mono, Menlo, monospace' }, pw);
+pt.textContent = '12.6 W 全速';
+const pd = linePath(pv, 0, 4, 352, 80, 12.6);
+el('path', { d: pd + ' L 352 84 L 0 84 Z', fill: '#ff8a1f', 'fill-opacity': 0.14 }, pw);
+neon(pw, pd, '#ff8a1f', 'gp', 1.8);
+
+// ---- 溫度小曲線（50–65 °C 區間）----
+const ts = document.getElementById('temps');
+glowDefs(ts, 'gt', 2);
+// 以 50 °C 為底只取偏移量，雜訊才不會被絕對溫度放大
+const tp = series(91, 90, 8.6, 5, 13), te = series(92, 90, 4.6, 2, 10);
+neon(ts, linePath(tp, 0, 2, 352, 30, 15), '#ff6fa0', 'gt', 1.4);
+neon(ts, linePath(te, 0, 2, 352, 30, 15), '#33f0ff', 'gt', 1.4);
+
+// #region AI-NOTES
+// AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+// 2026-12-10 地平線有兩處要同步：CSS .win 漸層的硬切點 41.25% 就是 script 的 HZ = 330（330/800）。
+//   只改一邊，天空和地板的分界會跟格線錯開；改完要重截圖看。
+// 2026-12-10 「核心溫度」橫條寬度（41% 與 35.1%）和白色刻度位置（46.0%、42.6%）是用 30–100 °C 刻度手算的，
+//   換溫度數值或刻度範圍要一起重算。
+// #endregion
+</script>
+</body>
+</html>

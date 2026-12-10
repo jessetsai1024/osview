@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>OSView 設計稿 06：專業監控疊圖</title>
+<style>
+  :root {
+    --page: #f2f3f5; --panel: #ffffff; --line: #dcdfe4; --grid: #eceef1;
+    --ink: #1a1e24; --ink2: #545c68; --ink3: #8a919b;
+    --sel: #3b3fc4; --selBg: #ebecfb;
+    --ui: -apple-system, "PingFang TC", sans-serif;
+    --num: "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 1280px; height: 800px; overflow: hidden; }
+  body { font: 12px/1.35 var(--ui); color: var(--ink); background: var(--page); -webkit-font-smoothing: antialiased; }
+  .num { font-family: var(--num); font-variant-numeric: tabular-nums; letter-spacing: -0.2px; }
+
+  .titlebar { position: absolute; left: 0; top: 0; width: 1280px; height: 40px; background: #fbfbfc;
+    border-bottom: 1px solid var(--line); display: flex; align-items: center; }
+  .lights { display: flex; gap: 8px; padding-left: 14px; width: 184px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .crumb { font-size: 13px; color: var(--ink2); }
+  .crumb b { color: var(--ink); font-weight: 600; }
+  .crumb span { color: var(--ink3); margin: 0 6px; }
+  .tb-right { margin-left: auto; margin-right: 12px; display: flex; gap: 8px; align-items: center; }
+  .btn { height: 26px; border: 1px solid var(--line); border-radius: 4px; background: #fff; padding: 0 10px;
+    display: flex; align-items: center; gap: 6px; color: var(--ink2); }
+  .live { width: 7px; height: 7px; border-radius: 50%; background: #1f9e5a; box-shadow: 0 0 0 3px rgba(31,158,90,.15); }
+
+  .side { position: absolute; left: 0; top: 40px; width: 184px; height: 760px; background: #fafbfc;
+    border-right: 1px solid var(--line); padding: 12px 0; }
+  .side h6 { margin: 0 14px 6px; font-size: 11px; font-weight: 500; color: var(--ink3); }
+  .nav { position: relative; height: 46px; padding: 6px 12px 0 14px; }
+  .nav .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .nav .name { font-size: 13px; color: var(--ink); }
+  .nav .val { font-size: 11px; color: var(--ink2); }
+  .nav svg { display: block; margin-top: 3px; }
+  .nav.on { background: var(--selBg); }
+  .nav.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--sel); }
+  .nav.on .name { color: var(--sel); font-weight: 600; }
+  .alerts { padding: 0 12px 0 14px; }
+  .alerts div { display: flex; align-items: center; height: 24px; color: var(--ink); font-size: 12px; }
+  .alerts i { width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; }
+  .alerts span { margin-left: auto; color: var(--ink2); font-size: 11.5px; }
+  .host { position: absolute; left: 14px; right: 12px; bottom: 14px; color: var(--ink2); font-size: 11px; line-height: 1.6;
+    border-top: 1px solid var(--line); padding-top: 10px; }
+  .host b { color: var(--ink); font-weight: 600; font-size: 12px; }
+
+  .main { position: absolute; left: 196px; top: 40px; width: 1072px; }
+  .vars { height: 40px; display: flex; align-items: center; gap: 8px; }
+  .chip { height: 26px; display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 4px; background: #fff; overflow: hidden; }
+  .chip .k { padding: 0 8px; display: flex; align-items: center; background: #f5f6f8; color: var(--ink2); border-right: 1px solid var(--line); }
+  .chip .v { padding: 0 9px; display: flex; align-items: center; color: var(--ink); }
+  .seg .v { padding: 0; }
+  .seg button { all: unset; height: 24px; min-width: 26px; padding: 0 4px; text-align: center; font: 11.5px var(--num);
+    color: var(--ink2); border-right: 1px solid var(--grid); }
+  .seg button:last-of-type { border-right: 0; }
+  .seg button.on { background: var(--sel); color: #fff; font-weight: 600; }
+  .seg .u { padding: 0 8px; display: flex; align-items: center; color: var(--ink3); border-left: 1px solid var(--line); }
+  .spacer { flex: 1; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; position: absolute; }
+  .ph { height: 30px; display: flex; align-items: center; padding: 0 10px; gap: 8px; }
+  .ph .t { font-size: 12.5px; font-weight: 600; }
+  .ph .d { color: var(--ink3); font-size: 11.5px; }
+  .ph .r { margin-left: auto; display: flex; gap: 6px; align-items: center; color: var(--ink3); }
+  .tog { display: flex; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+  .tog span { padding: 2px 8px; font-size: 11px; color: var(--ink2); }
+  .tog span.on { background: #eef0f3; color: var(--ink); font-weight: 600; }
+
+  .stat { padding: 7px 10px 0; }
+  .stat .l { color: var(--ink2); font-size: 11.5px; }
+  .stat .big { font: 600 22px/1.15 var(--num); margin-top: 2px; letter-spacing: -0.5px; }
+  .stat .big small { font-size: 13px; font-weight: 500; color: var(--ink2); margin-left: 3px; }
+  .stat .big small.wide { margin-left: 10px; }
+  .stat svg { position: absolute; right: 8px; bottom: 8px; }
+
+  table.leg { border-collapse: collapse; width: 100%; font-size: 11.5px; }
+  table.leg th { font-weight: 500; color: var(--ink3); text-align: right; padding: 0 8px 4px 0; border-bottom: 1px solid var(--line); }
+  table.leg th:first-child { text-align: left; padding-left: 4px; }
+  table.leg td { text-align: right; padding: 0 8px 0 0; height: 23px; border-bottom: 1px solid var(--grid); }
+  table.leg td:first-child { text-align: left; padding-left: 4px; }
+  table.leg tr.grp td { height: 22px; color: var(--ink3); font-size: 11px; border-bottom: 0; padding-top: 4px; }
+  table.leg tr.hl td { background: #f4f5ff; }
+  table.leg tr.tot td { font-weight: 600; border-bottom: 0; border-top: 1px solid var(--line); }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 7px; }
+  .cname { font-family: var(--num); font-weight: 600; }
+
+  .tip { position: absolute; background: rgba(255,255,255,.97); border: 1px solid #c9cdd4; border-radius: 4px;
+    box-shadow: 0 6px 18px rgba(20,24,40,.14); padding: 7px 9px 6px; width: 176px; font-size: 11.5px; pointer-events: none; }
+  .tip .h { font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; }
+  .tip .h span { color: var(--ink3); font-weight: 400; }
+  .tip .rw { display: flex; align-items: center; height: 17px; }
+  .tip .rw .n { flex: 1; font-family: var(--num); }
+  .tip .rw.tot { border-top: 1px solid var(--grid); margin-top: 3px; padding-top: 3px; height: 21px; font-weight: 600; }
+
+  .mini-leg { position: absolute; left: 10px; right: 10px; bottom: 7px; display: flex; gap: 14px; font-size: 11px; color: var(--ink2); }
+  .mini-leg b { font-family: var(--num); color: var(--ink); font-weight: 600; margin-left: 4px; }
+  .ln { display: inline-block; width: 12px; height: 2px; vertical-align: 3px; margin-right: 5px; }
+  .ln.dash { background: none !important; border-top: 2px dashed; height: 0; }
+  svg text { font-family: var(--num); font-size: 10.5px; fill: var(--ink3); }
+</style>
+</head>
+<body>
+
+<div class="titlebar">
+  <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+  <div class="crumb">OSView<span>/</span>Mac mini (M4)<span>/</span><b>CPU</b></div>
+  <div class="tb-right">
+    <div class="btn"><span class="live"></span>即時</div>
+    <div class="btn">最近 60 秒</div>
+    <div class="btn num">14:32:20</div>
+  </div>
+</div>
+
+<aside class="side">
+  <h6>頁面</h6>
+  <div id="nav"></div>
+  <h6 style="margin-top:18px">狀態</h6>
+  <div class="alerts">
+    <div><i style="background:#1f9e5a"></i>記憶體壓力<span>正常</span></div>
+    <div><i style="background:#1f9e5a"></i>系統熱狀態<span>正常</span></div>
+    <div><i style="background:#1f9e5a"></i>置換空間<span class="num">0 B</span></div>
+    <div><i style="background:#1f9e5a"></i>風扇<span class="num">1000 rpm</span></div>
+  </div>
+  <div class="host"><b>Mac mini (M4)</b><br>macOS 27.2.1<br>24 GB 統一記憶體<br>運作時間 <span class="num">3 天 21:34</span></div>
+</aside>
+
+<div class="main">
+  <div class="vars">
+    <div class="chip"><span class="k">主機</span><span class="v">Mac mini (M4)</span></div>
+    <div class="chip"><span class="k">核心</span><span class="v">全部（4 效能 + 6 節能）</span></div>
+    <div class="spacer"></div>
+    <div class="chip seg" id="rate"><span class="k">更新頻率</span><span class="v"></span><span class="u">次/秒</span></div>
+    <div class="chip seg" id="speed"><span class="k">曲線速度</span><span class="v"></span><span class="u">倍</span></div>
+  </div>
+  <div id="stats"></div>
+  <div class="panel" id="big" style="left:0;top:116px;width:1072px;height:396px">
+    <div class="ph">
+      <span class="t">各核心使用率</span>
+      <span class="d">每一層是該核心使用率 ÷ 10，疊起來就是整體使用率</span>
+      <span class="r"><span class="tog"><span class="on">堆疊</span><span>多線</span></span></span>
+    </div>
+    <svg id="main" width="700" height="356" style="position:absolute;left:0;top:32px"></svg>
+    <div style="position:absolute;left:708px;top:34px;width:354px">
+      <table class="leg" id="legend"></table>
+    </div>
+    <div class="tip" id="tip"></div>
+  </div>
+  <div class="panel" style="left:0;top:520px;width:352px;height:232px">
+    <div class="ph"><span class="t">時脈</span><span class="d">叢集平均，GHz</span></div>
+    <svg id="clk" width="352" height="166" style="position:absolute;left:0;top:30px"></svg>
+    <div class="mini-leg">
+      <span><i class="ln" style="background:#d4621c"></i>效能核心<b>1.90</b></span>
+      <span><i class="ln" style="background:#2a6fc0"></i>節能核心<b>2.06</b></span>
+      <span style="margin-left:auto">上限 4.46 / 2.89</span>
+    </div>
+  </div>
+  <div class="panel" style="left:360px;top:520px;width:352px;height:232px">
+    <div class="ph"><span class="t">溫度</span><span class="d">°C，實線平均、虛線最高</span></div>
+    <svg id="tmp" width="352" height="166" style="position:absolute;left:0;top:30px"></svg>
+    <div class="mini-leg">
+      <span><i class="ln" style="background:#d4621c"></i>效能核心<b>58.6</b><b style="color:var(--ink3);font-weight:500">/ 62.2</b></span>
+      <span><i class="ln" style="background:#2a6fc0"></i>節能核心<b>54.6</b><b style="color:var(--ink3);font-weight:500">/ 59.8</b></span>
+    </div>
+  </div>
+  <div class="panel" style="left:720px;top:520px;width:352px;height:232px">
+    <div class="ph"><span class="t">CPU 功耗</span><span class="d">瓦</span></div>
+    <svg id="pwr" width="352" height="166" style="position:absolute;left:0;top:30px"></svg>
+    <div class="mini-leg">
+      <span><i class="ln" style="background:#6a4fc8"></i>目前<b>2.2 W</b></span>
+      <span><i class="ln dash" style="border-color:#b3261e"></i>全速<b>12.6 W</b></span>
+      <span style="margin-left:auto">整機 <b style="margin-left:2px">6.6 W</b></span>
+    </div>
+  </div>
+</div>
+
+<script>
+/*
+ * 設計稿 06「專業監控疊圖」。
+ * 資料全部由固定種子亂數產生（每次開都一樣），120 點 = 最近 60 秒、每 0.5 秒一點，最新的在右邊。
+ * 所有圖都是 SVG 路徑、矩形、文字，Skia 可一對一照畫。
+ */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(6062026);
+const gauss = () => (rng() + rng() + rng() - 1.5) / 1.5;
+const N = 120;
+
+// 全機共用的突發事件，讓多顆核心同時忙起來
+const burst = new Array(N).fill(0);
+for (let i = 0; i < N; i++) if (rng() < 0.03) {
+  const len = 2 + Math.floor(rng() * 7), mag = 12 + rng() * 30;
+  for (let k = 0; k < len && i + k < N; k++) burst[i + k] += mag * (1 - k / (len + 1));
+}
+function series(current, weight) {
+  const base = current * 0.85 + 1.2;
+  let level = base, mult = 1, spike = 0; const out = [];
+  for (let i = 0; i < N; i++) {
+    if (rng() < 0.05) mult = rng() < 0.45 ? 0.35 : 1 + rng() * 0.6;
+    level += (base * mult - level) * 0.18 + gauss() * base * 0.12;
+    if (rng() < 0.022) spike = 15 + rng() * 38;
+    out.push(Math.max(0, Math.min(100, level + gauss() * (1 + base * 0.2) + spike + burst[i] * weight)));
+    spike *= 0.45;
+  }
+  for (let k = 0; k < 5; k++) { const t = (k + 1) / 5, j = N - 5 + k; out[j] = out[j] * (1 - t) + current * t; }
+  return out;
+}
+const CORES = [
+  { id: 'E0', u: 52, f: 2.10, c: '#174f96' }, { id: 'E1', u: 39, f: 2.06, c: '#2a6fc0' },
+  { id: 'E2', u: 30, f: 2.04, c: '#4b93d8' }, { id: 'E3', u: 20, f: 2.08, c: '#16877f' },
+  { id: 'E4', u: 13, f: 1.97, c: '#3bb0a2' }, { id: 'E5', u: 8, f: 2.01, c: '#8fd0c6' },
+  { id: 'P0', u: 9, f: 1.85, c: '#b84a12' }, { id: 'P1', u: 3, f: 1.98, c: '#de7a2e' },
+  { id: 'P2', u: 1, f: 1.97, c: '#eda35c' }, { id: 'P3', u: 1, f: 2.31, c: '#f3c890' },
+];
+CORES.forEach(c => { c.s = series(c.u, c.id[0] === 'E' ? 0.9 : 0.3); c.kind = c.id[0]; });
+const total = Array.from({ length: N }, (_, i) => CORES.reduce((a, c) => a + c.s[i], 0) / 10);
+function walk(n, start, end, vol, pull = 0.05) {
+  const o = []; let v = start;
+  for (let i = 0; i < n; i++) { v += (end - v) * pull + gauss() * vol; o.push(v); }
+  o[n - 1] = end; return o;
+}
+const fmt = (v, d = 1) => v.toFixed(d);
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e); return e;
+}
+function txt(parent, x, y, s, attrs = {}) { const t = el('text', { x, y, ...attrs }, parent); t.textContent = s; return t; }
+const timeLabel = sec => { // 現在是 14:32:20
+  const t = 14 * 3600 + 32 * 60 + 20 - sec;
+  return `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+};
+
+// ---------- 設定按鈕 ----------
+function seg(id, opts, sel) {
+  const v = document.querySelector(`#${id} .v`);
+  opts.forEach(o => { const b = document.createElement('button'); b.textContent = o; if (o === sel) b.className = 'on'; v.appendChild(b); });
+}
+seg('rate', [30, 20, 10, 5, 2, 1], 2);
+seg('speed', [30, 20, 10, 5, 4, 2, 1], 10);
+
+// ---------- 左側 7 頁 ----------
+function sparkSVG(vals, w, h, color, lo, hi) {
+  const s = el('svg', { width: w, height: h });
+  const x = i => i / (vals.length - 1) * w, y = v => h - 1 - (v - lo) / (hi - lo) * (h - 2);
+  const d = vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  el('path', { d: d + `L${w},${h}L0,${h}Z`, fill: color, 'fill-opacity': .12 }, s);
+  el('path', { d, fill: 'none', stroke: color, 'stroke-width': 1.2 }, s);
+  return s;
+}
+const PAGES = [
+  ['CPU', '18%', total.slice(-60), '#3b3fc4', 0, 50],
+  ['記憶體', '23 / 24 GB', walk(60, 22.6, 23, 0.05), '#16877f', 0, 24],
+  ['磁碟', '讀 1.2 MB/s', walk(60, 0.8, 1.2, 0.5, 0.1).map(Math.abs), '#6a4fc8', 0, 4],
+  ['網路', '↓ 384 Kbps', walk(60, 300, 384, 90, 0.1).map(Math.abs), '#2a6fc0', 0, 900],
+  ['GPU', '27%', walk(60, 22, 27, 4, 0.1), '#b84a12', 0, 60],
+  ['Neural Engine', '閒置', new Array(60).fill(0), '#8a919b', 0, 10],
+  ['功耗與散熱', '6.6 W', walk(60, 6.2, 6.6, 0.25, 0.1), '#b3261e', 0, 12],
+];
+const nav = document.getElementById('nav');
+PAGES.forEach(([name, val, vals, col, lo, hi], i) => {
+  const d = document.createElement('div'); d.className = 'nav' + (i === 0 ? ' on' : '');
+  d.innerHTML = `<div class="row"><span class="name">${name}</span><span class="val num">${val}</span></div>`;
+  d.appendChild(sparkSVG(vals, 158, 14, i === 0 ? col : '#9aa1ab', lo, hi));
+  nav.appendChild(d);
+});
+
+// ---------- 上排統計 ----------
+const STATS = [
+  ['整體使用率', '18', '%', total.slice(-40), 0, 50],
+  ['效能核心群平均', '3.5', '%', null],
+  ['節能核心群平均', '27.0', '%', null],
+  ['處理程序', '1041', '', null],
+  ['執行緒', '5301', '', null],
+  ['平均負載 1 / 5 / 15 分', '2.97', '2.87  2.59', null],
+];
+const stats = document.getElementById('stats');
+const sw = (1072 - 5 * 8) / 6;
+STATS.forEach(([l, v, u, sp, lo, hi], i) => {
+  const p = document.createElement('div'); p.className = 'panel stat';
+  Object.assign(p.style, { left: i * (sw + 8) + 'px', top: '40px', width: sw + 'px', height: '68px' });
+  p.innerHTML = `<div class="l">${l}</div><div class="big">${v}<small${u.length > 2 ? ' class="wide"' : ''}>${u}</small></div>`;
+  if (sp) p.appendChild(sparkSVG(sp, 70, 26, '#3b3fc4', lo, hi));
+  stats.appendChild(p);
+});
+
+// ---------- 主圖：10 核堆疊面積 ----------
+const svg = document.getElementById('main');
+const M = { l: 44, r: 10, t: 12, b: 26 }, PW = 700 - M.l - M.r, PH = 356 - M.t - M.b;
+const ymax = Math.max(30, Math.ceil(Math.max(...total) / 10) * 10);
+const X = i => M.l + i / (N - 1) * PW, Y = v => M.t + PH - v / ymax * PH;
+// 十字游標停的點：70–90 之間最高的那一點（先算，刻度標籤要避開游標的標籤）
+let hx = 70; for (let i = 70; i < 92; i++) if (total[i] > total[hx]) hx = i;
+for (let v = 0; v <= ymax; v += 10) {
+  el('line', { x1: M.l, x2: M.l + PW, y1: Y(v), y2: Y(v), stroke: v ? '#eceef1' : '#c9cdd4' }, svg);
+  if (Math.abs(Y(v) - Y(total[hx])) > 12) txt(svg, M.l - 6, Y(v) + 3.5, v + '%', { 'text-anchor': 'end' });
+}
+for (let s = 60; s >= 0; s -= 10) {
+  const x = X((60 - s) * 2 - (s === 0 ? 1 : 0));
+  el('line', { x1: x, x2: x, y1: M.t, y2: M.t + PH, stroke: '#f2f3f5' }, svg);
+  if (Math.abs(x - X(hx)) > 62) txt(svg, x, M.t + PH + 16, timeLabel(s), { 'text-anchor': s === 60 ? 'start' : s === 0 ? 'end' : 'middle' });
+}
+// 疊的順序：節能核心在下（大），效能核心在上（小）
+const cum = new Array(N).fill(0);
+const layers = CORES.map(c => {
+  const lo = cum.slice(); c.s.forEach((v, i) => cum[i] += v / 10);
+  return { c, lo, hi: cum.slice() };
+});
+layers.forEach(({ c, lo, hi }) => {
+  const up = hi.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const down = lo.map((v, i) => [i, v]).reverse().map(([i, v]) => `L${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  el('path', { d: up + down + 'Z', fill: c.c, 'fill-opacity': 0.9, stroke: '#fff', 'stroke-width': 0.6, 'stroke-linejoin': 'round' }, svg);
+});
+// 整體使用率外框線
+el('path', { d: cum.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(''), fill: 'none', stroke: '#1a1e24', 'stroke-width': 1.1, 'stroke-opacity': .75 }, svg);
+
+// 十字游標
+const cx = X(hx);
+el('line', { x1: cx, x2: cx, y1: M.t, y2: M.t + PH, stroke: '#1a1e24', 'stroke-width': 1, 'stroke-dasharray': '3 3' }, svg);
+el('line', { x1: M.l, x2: M.l + PW, y1: Y(total[hx]), y2: Y(total[hx]), stroke: '#1a1e24', 'stroke-width': 1, 'stroke-dasharray': '3 3', 'stroke-opacity': .5 }, svg);
+layers.forEach(({ c, hi }) => {
+  if (hi[hx] - (hi[hx] - c.s[hx] / 10) > 0.6)
+    el('circle', { cx, cy: Y(hi[hx]), r: 3, fill: c.c, stroke: '#fff', 'stroke-width': 1.5 }, svg);
+});
+const ty = Y(total[hx]);
+el('rect', { x: M.l - 42, y: ty - 8, width: 38, height: 16, rx: 2, fill: '#1a1e24' }, svg);
+txt(svg, M.l - 7, ty + 3.5, fmt(total[hx]) + '%', { 'text-anchor': 'end', fill: '#fff', style: 'fill:#fff' });
+const secAgo = (N - 1 - hx) / 2;
+el('rect', { x: cx - 30, y: M.t + PH + 4, width: 60, height: 16, rx: 2, fill: '#1a1e24' }, svg);
+txt(svg, cx, M.t + PH + 15.5, timeLabel(Math.round(secAgo)), { 'text-anchor': 'middle', style: 'fill:#fff' });
+
+// 提示框
+const tip = document.getElementById('tip');
+const sorted = CORES.slice().sort((a, b) => b.s[hx] - a.s[hx]);
+tip.innerHTML = `<div class="h">${timeLabel(Math.round(secAgo))}<span>${secAgo} 秒前</span></div>` +
+  sorted.map(c => `<div class="rw"><i class="sw" style="background:${c.c}"></i><span class="n">${c.id}</span><span class="num">${fmt(c.s[hx])}%</span></div>`).join('') +
+  `<div class="rw tot"><span class="n" style="font-family:var(--ui)">整體使用率</span><span class="num">${fmt(total[hx])}%</span></div>`;
+const tipW = 176, tipLeft = cx - 14 - tipW > M.l ? cx - 14 - tipW : cx + 14;
+Object.assign(tip.style, { left: tipLeft + 'px', top: '46px' });
+
+// 右側數值欄（圖例表）
+const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+let rows = `<tr><th>核心</th><th>目前</th><th>平均</th><th>最大</th><th>時脈</th></tr>`;
+[['效能核心', 'P'], ['節能核心', 'E']].forEach(([g, k]) => {
+  rows += `<tr class="grp"><td colspan="5">${g}</td></tr>`;
+  CORES.filter(c => c.kind === k).forEach(c => {
+    rows += `<tr${c.id === sorted[0].id ? ' class="hl"' : ''}><td><i class="sw" style="background:${c.c}"></i><span class="cname">${c.id}</span></td>` +
+      `<td class="num" style="color:var(--ink);font-weight:600">${c.u}%</td><td class="num">${fmt(avg(c.s))}%</td>` +
+      `<td class="num">${fmt(Math.max(...c.s))}%</td><td class="num">${fmt(c.f, 2)} GHz</td></tr>`;
+  });
+});
+rows += `<tr class="tot"><td>整體</td><td class="num">18%</td><td class="num">${fmt(avg(total))}%</td><td class="num">${fmt(Math.max(...total))}%</td><td class="num"></td></tr>`;
+document.getElementById('legend').innerHTML = rows;
+
+// ---------- 小圖 ----------
+function mini(id, sers, lo, hi, step, unit, refs = []) {
+  const s = document.getElementById(id);
+  const m = { l: 38, r: 12, t: 8, b: 20 }, w = 352 - m.l - m.r, h = 166 - m.t - m.b;
+  const n = sers[0].v.length;
+  const x = i => m.l + i / (n - 1) * w, y = v => m.t + h - (v - lo) / (hi - lo) * h;
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    el('line', { x1: m.l, x2: m.l + w, y1: y(v), y2: y(v), stroke: v === lo ? '#c9cdd4' : '#eceef1' }, s);
+    txt(s, m.l - 5, y(v) + 3.5, (step < 1 ? v.toFixed(1) : v) + unit, { 'text-anchor': 'end' });
+  }
+  [60, 30, 0].forEach(sec => txt(s, m.l + (60 - sec) / 60 * w, m.t + h + 14, sec ? `-${sec}s` : '現在',
+    { 'text-anchor': sec === 60 ? 'start' : sec ? 'middle' : 'end' }));
+  refs.forEach(r => {
+    el('line', { x1: m.l, x2: m.l + w, y1: y(r.v), y2: y(r.v), stroke: r.c, 'stroke-dasharray': '4 3', 'stroke-width': 1 }, s);
+    txt(s, m.l + w - 2, y(r.v) - 4, r.label, { 'text-anchor': 'end', style: `fill:${r.c}` });
+  });
+  sers.forEach(se => {
+    const d = se.v.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+    if (se.fill) el('path', { d: d + `L${x(n - 1)},${y(lo)}L${x(0)},${y(lo)}Z`, fill: se.c, 'fill-opacity': .14 }, s);
+    el('path', { d, fill: 'none', stroke: se.c, 'stroke-width': se.w || 1.5, 'stroke-dasharray': se.dash || '', 'stroke-linejoin': 'round' }, s);
+  });
+  // 游標同步：主圖停在哪個時間點，小圖也畫同一條線
+  const gx = m.l + hx / (N - 1) * w;
+  el('line', { x1: gx, x2: gx, y1: m.t, y2: m.t + h, stroke: '#1a1e24', 'stroke-dasharray': '3 3', 'stroke-opacity': .45 }, s);
+}
+const pF = burst.map((b, i) => Math.min(4.46, 1.6 + b * 0.07 + Math.abs(gauss()) * 0.35 + (CORES[6].s[i] > 25 ? 1.6 : 0)));
+pF[N - 1] = 1.90;
+const eF = burst.map((b, i) => Math.min(2.89, 1.9 + b * 0.02 + total[i] * 0.006 + gauss() * 0.05));
+eF[N - 1] = 2.06;
+mini('clk', [{ v: pF, c: '#d4621c' }, { v: eF, c: '#2a6fc0' }], 0, 5, 1, '', [
+  { v: 4.46, c: '#d4621c', label: '效能上限 4.46' }, { v: 2.89, c: '#2a6fc0', label: '節能上限 2.89' }]);
+mini('tmp', [
+  { v: walk(N, 60.5, 62.2, 0.35), c: '#d4621c', dash: '3 2', w: 1.2 },
+  { v: walk(N, 57.0, 58.6, 0.25), c: '#d4621c' },
+  { v: walk(N, 58.0, 59.8, 0.35), c: '#2a6fc0', dash: '3 2', w: 1.2 },
+  { v: walk(N, 53.5, 54.6, 0.22), c: '#2a6fc0' }], 45, 70, 5, '°');
+const pw = total.map(t => 0.8 + t * 0.075 + Math.abs(gauss()) * 0.25); pw[N - 1] = 2.2;
+mini('pwr', [{ v: pw, c: '#6a4fc8', fill: true }], 0, 14, 2, '', [{ v: 12.6, c: '#b3261e', label: '全速 12.6 W' }]);
+</script>
+</body>
+</html>
+<!-- #region AI-NOTES
+AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+2026-12-10 主圖的堆疊是「各核使用率 ÷ 10」，所以最上緣剛好等於整體使用率；改成直接疊原始百分比，Y 軸會到 1000%，看不懂。
+2026-12-10 十字游標停的點 hx 由資料自動挑（70–90 之間最高點），提示框、時間標籤、三張小圖的同步虛線都吃同一個 hx。
+#endregion -->

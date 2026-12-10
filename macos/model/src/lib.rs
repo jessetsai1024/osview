@@ -1,0 +1,425 @@
+//! OSView Mac 版的資料模型：取樣結果（Snapshot）的型別與歷史曲線的鍵名。取樣層（osview-core）產生它、
+//! 繪圖層（osview-render）只讀它。從 Windows Rust 版的 snapshot.rs 移植，欄位改成 Mac（Apple Silicon）讀得到的東西。
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// 可選的取樣頻率（每秒次數），由快到慢；設定畫面依這個順序列出。
+pub const ALLOWED_RATES: [u32; 6] = [30, 20, 10, 5, 2, 1];
+/// 預設取樣頻率（每秒次數），只在沒有設定檔時用。
+pub const DEFAULT_RATE: u32 = 2;
+/// 可選的曲線前進速度（倍數），由快到慢；1 倍時曲線涵蓋 60 秒，n 倍時涵蓋 60 ÷ n 秒。
+pub const ALLOWED_SPEEDS: [u32; 7] = [30, 20, 10, 5, 4, 2, 1];
+/// 預設曲線前進速度（倍數），只在沒有設定檔時用。
+pub const DEFAULT_SPEED: u32 = 10;
+/// 1 倍速時曲線涵蓋的時間（秒），也是取樣端保留的最長歷史。
+pub const MAX_WINDOW_SECONDS: u32 = 60;
+
+/// 【行為】某個取樣頻率下取樣端每條歷史的長度（筆數）：MAX_WINDOW_SECONDS 秒份的取樣再多兩格，
+///   讓平滑捲動時左邊緣不會露白。
+pub fn history_length_for(samples_per_second: u32) -> usize {
+    (MAX_WINDOW_SECONDS * samples_per_second + 2) as usize
+}
+
+/// 【行為】某個前進速度下曲線涵蓋的時間（秒）：60 ÷ 倍數，例如 10 倍是 6 秒。
+pub fn window_seconds_for(speed: u32) -> f64 {
+    MAX_WINDOW_SECONDS as f64 / speed.max(1) as f64
+}
+
+/// 歷史曲線的鍵名；取樣端與畫面端共用，避免兩邊各自拼字串對不上。
+pub mod keys {
+    /// CPU 整體使用率（%）。
+    pub const CPU_TOTAL: &str = "cpu.total";
+    /// 效能核心叢集平均時脈（MHz）。
+    pub const CPU_P_FREQ: &str = "cpu.pfreq";
+    /// 節能核心叢集平均時脈（MHz）。
+    pub const CPU_E_FREQ: &str = "cpu.efreq";
+    /// 記憶體使用率（%，已使用 ÷ 總量）。
+    pub const MEMORY_PERCENT: &str = "mem.pct";
+    /// 記憶體壓力（0～100，畫面用；見 MemorySample::pressure_percent）。
+    pub const MEMORY_PRESSURE: &str = "mem.pressure";
+    /// GPU 整體使用率（%，Device Utilization）。
+    pub const GPU_USAGE: &str = "gpu.usage";
+    /// GPU 繪製（Renderer）使用率（%）。
+    pub const GPU_RENDERER: &str = "gpu.renderer";
+    /// GPU Tiler（切塊處理）使用率（%）。
+    pub const GPU_TILER: &str = "gpu.tiler";
+    /// GPU 平均時脈（MHz）。
+    pub const GPU_FREQ: &str = "gpu.freq";
+    /// GPU 使用中記憶體（位元組）。
+    pub const GPU_MEMORY: &str = "gpu.mem";
+    /// Neural Engine 活動量（每秒中斷次數）。
+    pub const ANE_ACTIVITY: &str = "ane.activity";
+    /// 整機功耗（瓦）。
+    pub const POWER_SYSTEM: &str = "power.system";
+    /// CPU 功耗（瓦，推測值）。
+    pub const POWER_CPU: &str = "power.cpu";
+    /// GPU 功耗（瓦）。
+    pub const POWER_GPU: &str = "power.gpu";
+    /// 效能核心平均溫度（°C）。
+    pub const TEMP_P: &str = "temp.p";
+    /// 節能核心平均溫度（°C）。
+    pub const TEMP_E: &str = "temp.e";
+    /// GPU 平均溫度（°C）。
+    pub const TEMP_GPU: &str = "temp.gpu";
+    /// 風扇轉速（rpm，第一顆風扇）。
+    pub const FAN: &str = "fan";
+
+    /// 某顆核心（依 CpuTopology 的核心編號）的使用率（%）。
+    pub fn cpu_core(core: usize) -> String { format!("cpu.core.{core}") }
+    /// 某顆磁碟的使用中時間（%）。
+    pub fn disk_active(disk: u32) -> String { format!("disk.{disk}.active") }
+    /// 某顆磁碟的讀取速率（位元組/秒）。
+    pub fn disk_read(disk: u32) -> String { format!("disk.{disk}.read") }
+    /// 某顆磁碟的寫入速率（位元組/秒）。
+    pub fn disk_write(disk: u32) -> String { format!("disk.{disk}.write") }
+    /// 某張網卡（BSD 名稱，例如 en0）的傳送速率（位元組/秒）。
+    pub fn nic_send(key: &str) -> String { format!("net.{key}.send") }
+    /// 某張網卡的接收速率（位元組/秒）。
+    pub fn nic_recv(key: &str) -> String { format!("net.{key}.recv") }
+}
+
+/// 【職責】某一次取樣的完整系統狀態，加上到這一次為止的歷史曲線；畫面只讀它，不碰任何資料來源。
+/// 【生命週期】由 Sampler 每次取樣建一份新的、包成 Arc 發佈；建好後不再修改，可以跨執行緒共用。
+/// 【設計備註】歷史放在 history 裡，鍵見 keys 模組；取樣端給的每條長度是 history_length_for(samples_per_second)，
+///   索引 0 最舊、最後一格是這一次；還沒取到的舊格是 NaN。畫面依前進速度用 with_view 切出最後一段再畫，
+///   所以捲動速度只由前進速度決定、與取樣頻率無關。
+#[derive(Clone)]
+pub struct Snapshot {
+    /// 曲線涵蓋的時間（秒）；取樣端給的是 MAX_WINDOW_SECONDS，經過 with_view 切過的是切的那一段。
+    pub window_seconds: f64,
+    /// 這份快照產生時的取樣頻率（每秒次數）；畫面用它換算平滑捲動的位移。
+    pub samples_per_second: u32,
+    /// 這份快照排定的取樣時刻（單調時鐘）；背景取樣時相鄰兩份恰好差一個取樣間隔。同步取樣（--dump）時是實際取樣時刻。
+    pub time: Instant,
+    /// 靜態資訊（晶片、型號、容量等）。
+    pub static_info: Arc<StaticInfo>,
+    /// CPU 這一次取樣的狀態。
+    pub cpu: CpuSample,
+    /// 記憶體這一次取樣的狀態。
+    pub memory: MemorySample,
+    /// 實體磁碟，依編號排序（通常只有內建 SSD 一顆）。
+    pub disks: Vec<DiskSample>,
+    /// 已連線的實體網路介面（有線或 Wi-Fi），依 BSD 名稱排序。
+    pub nics: Vec<NicSample>,
+    /// GPU（Apple 晶片只有一顆內建 GPU）；讀不到 IOAccelerator 時是 None。
+    pub gpu: Option<GpuSample>,
+    /// Neural Engine；讀不到它的中斷計數時是 None。
+    pub ane: Option<AneSample>,
+    /// 功耗、風扇與散熱。
+    pub power: PowerSample,
+    /// 各項指標的歷史曲線，鍵見 keys 模組。查不到的鍵代表該指標不存在。
+    pub history: Arc<HashMap<String, Arc<[f32]>>>,
+}
+
+impl Snapshot {
+    /// 【行為】取一條歷史曲線；不存在時回傳 None。
+    pub fn history(&self, key: &str) -> Option<&[f32]> {
+        self.history.get(key).map(|h| &h[..])
+    }
+
+    /// 【行為】回傳一份複本，history 每條只留最後 window_seconds 秒份的取樣再多兩格（不足的話整條保留），
+    ///   window_seconds 設成傳入值；其餘欄位相同。給畫面依前進速度切曲線用。
+    pub fn with_view(&self, window_seconds: f64) -> Snapshot {
+        let keep = (window_seconds * self.samples_per_second as f64).round() as usize + 2;
+        let history = self
+            .history
+            .iter()
+            .map(|(k, v)| {
+                let cut: Arc<[f32]> = if v.len() <= keep { v.clone() } else { Arc::from(&v[v.len() - keep..]) };
+                (k.clone(), cut)
+            })
+            .collect();
+        Snapshot { window_seconds, history: Arc::new(history), ..self.clone() }
+    }
+}
+
+/// CPU 一次取樣的狀態。使用率是上次取樣以來的平均；per_core 與 core_mhz 以 CpuTopology 的核心編號為索引。
+/// 時脈來自 IOReport 的時脈檔位停留時間（私有介面），讀不到時是 None；溫度與功耗由每秒一次的感測器執行緒提供，
+/// 中間幾次沿用上一筆，讀不到時是 None，不會是 0。
+#[derive(Clone, Debug)]
+pub struct CpuSample {
+    /// 整體使用率（%）。
+    pub total: f32,
+    /// 各核心使用率（%）。
+    pub per_core: Vec<f32>,
+    /// 各核心這段時間的平均時脈（MHz；只算忙碌的時間，閒置的核心是 0）；讀不到時整個是 None。
+    pub core_mhz: Option<Vec<f32>>,
+    /// 效能核心叢集平均時脈（MHz）。
+    pub p_cluster_mhz: Option<f32>,
+    /// 節能核心叢集平均時脈（MHz）。
+    pub e_cluster_mhz: Option<f32>,
+    /// 處理程序數。
+    pub processes: u32,
+    /// 執行緒數；讀不到時是 None。
+    pub threads: Option<u32>,
+    /// 平均負載（1、5、15 分鐘）。
+    pub load_avg: [f64; 3],
+    /// 開機至今的時間。
+    pub uptime: Duration,
+    /// 效能核心溫度（所有效能核心感測器的平均與最高，°C）。
+    pub p_temp: Option<TempPair>,
+    /// 節能核心溫度（平均與最高，°C）。
+    pub e_temp: Option<TempPair>,
+    /// CPU 功耗（瓦）；來自 SMC 的 PHPC，是推測值。
+    pub power_w: Option<f32>,
+}
+
+/// 一組感測器的平均與最高溫度（°C）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TempPair {
+    /// 平均。
+    pub avg: f32,
+    /// 最高。
+    pub max: f32,
+}
+
+/// 記憶體壓力等級（macOS 的 kern.memorystatus_vm_pressure_level）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryPressure {
+    /// 正常（綠）。
+    Normal,
+    /// 警告（黃）。
+    Warning,
+    /// 嚴重（紅）。
+    Critical,
+}
+
+/// 記憶體一次取樣的狀態（位元組），分類與「活動監視器」相同：
+/// 已使用 = App 記憶體 + 系統鎖定 + 壓縮；快取檔案另計、不算已使用。
+#[derive(Clone, Debug)]
+pub struct MemorySample {
+    /// 實體記憶體總量。
+    pub total: u64,
+    /// App 記憶體（匿名頁扣掉可清除的部分）。
+    pub app: u64,
+    /// 系統鎖定（wired）。
+    pub wired: u64,
+    /// 壓縮器佔用的實體記憶體。
+    pub compressed: u64,
+    /// 快取檔案（檔案頁加可清除的部分）。
+    pub cached_files: u64,
+    /// 完全沒用到的記憶體。
+    pub free: u64,
+    /// 置換空間已使用量。
+    pub swap_used: u64,
+    /// 置換空間總量（macOS 動態配置，沒在用時常是 0）。
+    pub swap_total: u64,
+    /// 記憶體壓力等級。
+    pub pressure: MemoryPressure,
+}
+
+impl MemorySample {
+    /// 已使用：App 記憶體 + 系統鎖定 + 壓縮（同活動監視器）。
+    pub fn used(&self) -> u64 { self.app + self.wired + self.compressed }
+
+    /// 使用率（%）：已使用 ÷ 總量。
+    pub fn percent(&self) -> f32 {
+        if self.total == 0 { 0.0 } else { (100.0 * self.used().min(self.total) as f64 / self.total as f64) as f32 }
+    }
+
+    /// 記憶體壓力換成 0～100 給曲線用：正常 = 已使用比例的一半（最多 50）、警告 70、嚴重 95。
+    /// 活動監視器的壓力曲線是 Apple 私有公式，這裡只是近似，讓曲線的高低跟顏色一致。
+    pub fn pressure_percent(&self) -> f32 {
+        match self.pressure {
+            MemoryPressure::Normal => (self.percent() / 2.0).min(50.0),
+            MemoryPressure::Warning => 70.0,
+            MemoryPressure::Critical => 95.0,
+        }
+    }
+}
+
+/// 一顆實體磁碟一次取樣的狀態。速率單位是位元組/秒。
+#[derive(Clone, Debug)]
+pub struct DiskSample {
+    /// 磁碟編號（同 diskutil 的 disk0 的 0）。
+    pub index: u32,
+    /// 型號，例如「APPLE SSD AP0512Z」；讀不到時是空字串。
+    pub model: String,
+    /// 使用中時間（%）：讀寫累計時間的增量 ÷ 經過時間，超過 100 截在 100。
+    pub active: f32,
+    /// 平均回應時間（毫秒）：讀寫累計時間增量 ÷ 讀寫次數增量；這段時間沒有讀寫時是 0。
+    pub avg_response_ms: f64,
+    /// 讀取速率。
+    pub read_bps: f64,
+    /// 寫入速率。
+    pub write_bps: f64,
+    /// 容量（位元組，整顆磁碟）。
+    pub capacity: u64,
+    /// 開機磁區所在容器已使用量（位元組）；不是開機磁碟時是 None。
+    pub volume_used: Option<u64>,
+    /// 開機磁區所在容器可用量（位元組）；不是開機磁碟時是 None。
+    pub volume_free: Option<u64>,
+    /// 是不是內建磁碟。
+    pub internal: bool,
+    /// SSD 溫度（°C，SMC 的 TH0x）；只有內建磁碟有，讀不到時是 None。
+    pub temp: Option<f32>,
+}
+
+/// 網路介面種類，決定側欄顯示「乙太網路」還是「Wi-Fi」。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NicKind {
+    /// 有線乙太網路。
+    Ethernet,
+    /// 無線網路。
+    WiFi,
+    /// 其他種類。
+    Other,
+}
+
+/// 一張網路介面一次取樣的狀態。key 是 BSD 名稱（例如 en0，跨次不變，用來接歷史曲線）；
+/// 速率單位是位元組/秒；IPv4、IPv6 沒有時是 None。
+#[derive(Clone, Debug)]
+pub struct NicSample {
+    /// BSD 名稱，例如 en0。
+    pub key: String,
+    /// 顯示名稱（系統設定裡的名稱，例如「乙太網路」）。
+    pub name: String,
+    /// 種類。
+    pub kind: NicKind,
+    /// 傳送速率。
+    pub send_bps: f64,
+    /// 接收速率。
+    pub recv_bps: f64,
+    /// IPv4 位址。
+    pub ipv4: Option<String>,
+    /// IPv6 位址（優先非 link-local 的）。
+    pub ipv6: Option<String>,
+    /// 連線速度（位元/秒）；不明時是 0。
+    pub link_speed: u64,
+    /// 硬體位址（MAC），例如「a1:b2:c3:d4:e5:f6」。
+    pub mac: String,
+}
+
+/// GPU 一次取樣的狀態。使用率來自 IOAccelerator 的 PerformanceStatistics（不需權限）；
+/// 時脈來自 IOReport（私有）；溫度由感測器執行緒每秒更新。
+#[derive(Clone, Debug)]
+pub struct GpuSample {
+    /// 整體使用率（%，Device Utilization）。
+    pub usage: f32,
+    /// 繪製使用率（%，Renderer Utilization）。
+    pub renderer: f32,
+    /// Tiler 使用率（%，Tiler Utilization）。
+    pub tiler: f32,
+    /// 使用中記憶體（位元組，In use system memory）。
+    pub memory_used: u64,
+    /// 已配置記憶體（位元組，Alloc system memory）。
+    pub memory_alloc: u64,
+    /// 平均時脈（MHz，只算有開的時間）；讀不到時是 None。
+    pub mhz: Option<f32>,
+    /// 功耗（瓦，IOReport 的 GPU Energy）；讀不到時是 None。
+    pub power_w: Option<f32>,
+    /// 溫度（平均與最高，°C）。
+    pub temp: Option<TempPair>,
+}
+
+/// Neural Engine 一次取樣的狀態。Apple 不公開使用率，這裡只有活動量：每秒中斷次數（閒置 0，跑 AI 時數百到上千）。
+#[derive(Clone, Debug)]
+pub struct AneSample {
+    /// 每秒中斷次數。
+    pub interrupts_per_sec: f32,
+}
+
+impl AneSample {
+    /// 是否在運作（每秒中斷次數至少 1）。
+    pub fn busy(&self) -> bool { self.interrupts_per_sec >= 1.0 }
+}
+
+/// 系統熱狀態（NSProcessInfo.thermalState）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThermalState {
+    /// 正常。
+    Nominal,
+    /// 偏熱。
+    Fair,
+    /// 嚴重。
+    Serious,
+    /// 危急。
+    Critical,
+}
+
+/// 功耗、風扇與散熱一次取樣的狀態；全部來自每秒更新一次的感測器執行緒，讀不到的是 None。
+#[derive(Clone, Debug)]
+pub struct PowerSample {
+    /// 整機功耗（瓦，SMC 的 PSTR）。
+    pub system_w: Option<f32>,
+    /// 風扇目前轉速（rpm）；沒有風扇時是 None。
+    pub fan_rpm: Option<f32>,
+    /// 風扇最低轉速（rpm）。
+    pub fan_min: Option<f32>,
+    /// 風扇最高轉速（rpm）。
+    pub fan_max: Option<f32>,
+    /// 記憶體溫度（平均與最高，°C）。
+    pub memory_temp: Option<TempPair>,
+    /// 系統熱狀態。
+    pub thermal: ThermalState,
+}
+
+/// 【職責】CPU 拓撲：核心（含效能／節能類型）與快取。啟動時偵測一次，之後不變。
+#[derive(Clone, Debug)]
+pub struct CpuTopology {
+    /// 晶片名稱，例如「Apple M4」。
+    pub name: String,
+    /// 依作業系統的邏輯處理器順序排列的核心（Apple 晶片沒有 SMT，一顆核心一個邏輯處理器）。
+    pub cores: Vec<CoreInfo>,
+    /// 效能核心 L1 資料快取（每顆，位元組）。
+    pub p_l1d: u64,
+    /// 效能核心 L2 快取（每個叢集，位元組）。
+    pub p_l2: u64,
+    /// 節能核心 L1 資料快取（每顆，位元組）。
+    pub e_l1d: u64,
+    /// 節能核心 L2 快取（每個叢集，位元組）。
+    pub e_l2: u64,
+    /// 效能核心時脈上限（MHz）；讀不到時是 None。
+    pub p_max_mhz: Option<f32>,
+    /// 節能核心時脈上限（MHz）；讀不到時是 None。
+    pub e_max_mhz: Option<f32>,
+}
+
+impl CpuTopology {
+    /// 效能核心數。
+    pub fn performance_core_count(&self) -> usize { self.cores.iter().filter(|c| c.is_performance).count() }
+    /// 節能核心數。
+    pub fn efficient_core_count(&self) -> usize { self.cores.len() - self.performance_core_count() }
+}
+
+/// 一顆實體核心。index 是 CpuTopology::cores 裡的位置，也等於作業系統的邏輯處理器編號；
+/// cluster_index 是它在自己叢集裡的順序（P0、P1… 或 E0、E1… 的數字）。
+#[derive(Clone, Debug)]
+pub struct CoreInfo {
+    /// 在 cores 裡的位置。
+    pub index: usize,
+    /// 是否為效能核心。
+    pub is_performance: bool,
+    /// 在自己叢集裡的順序。
+    pub cluster_index: usize,
+}
+
+/// 【職責】不會隨時間變的系統資訊，建構時就全部查好。
+/// 【執行緒】建好後唯讀，可跨執行緒共用。
+#[derive(Debug)]
+pub struct StaticInfo {
+    /// CPU 拓撲。
+    pub cpu: CpuTopology,
+    /// 機型名稱，例如「Mac mini」。
+    pub model_name: String,
+    /// 機型代碼，例如「Mac16,10」。
+    pub model_id: String,
+    /// macOS 版本，例如「27.2.1」。
+    pub os_version: String,
+    /// 實體記憶體總量（位元組）。
+    pub memory_total: u64,
+    /// GPU 核心數；讀不到時是 None。
+    pub gpu_cores: Option<u32>,
+    /// GPU 時脈上限（MHz）；讀不到時是 None。
+    pub gpu_max_mhz: Option<f32>,
+}
+
+// #region AI-NOTES
+// AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+// 2026-12-10 從 Windows Rust 版移植；Mac 沒有 NPU 使用率、GPU 引擎分類、控制代碼、已認可記憶體這些欄位，
+//   改成 AneSample（中斷次數）、GpuSample 的 renderer/tiler、平均負載、活動監視器的記憶體分類。
+//   各來源的實測結果與陷阱見 probe/src/main.rs 的 AI-NOTES 與記憶檔 osview-mac-decisions。
+// 2026-12-10 DisplaySmoother（render/smoother.rs）會逐欄平滑這裡的數值；新增數值欄位時那邊要一起補。
+// #endregion

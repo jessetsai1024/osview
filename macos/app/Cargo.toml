@@ -1,0 +1,22 @@
+[package]
+name = "osview"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+osview-model.workspace = true
+osview-core.workspace = true
+osview-render.workspace = true
+skia-safe = { workspace = true, features = ["metal", "ganesh"] }
+serde.workspace = true
+serde_json.workspace = true
+winit = "0.30"
+libc = "0.2"
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSData"] }
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "CFString"] }
+objc2-core-graphics = { version = "0.3", features = ["CGColorSpace"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSResponder", "NSWindow", "NSButton", "NSControl", "NSImage", "NSApplication", "NSRunningApplication", "objc2-quartz-core"] }
+objc2-metal = { version = "0.3", features = ["MTLDevice", "MTLCommandBuffer", "MTLCommandQueue", "MTLDrawable", "MTLPixelFormat", "MTLAllocation", "MTLResource", "MTLTexture"] }
+objc2-quartz-core = { version = "0.3", features = ["objc2-core-foundation", "objc2-core-graphics", "objc2-metal", "CAMetalLayer", "CALayer"] }

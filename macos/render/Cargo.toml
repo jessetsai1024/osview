@@ -1,0 +1,8 @@
+[package]
+name = "osview-render"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+osview-model.workspace = true
+skia-safe.workspace = true

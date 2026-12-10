@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><title>OSView Mac 版：十種設計稿</title>
+<style>
+body{margin:0;background:#0d1015;color:#e6e9ef;font-family:-apple-system,"PingFang TC",sans-serif}
+header{padding:32px 40px 8px} h1{margin:0;font-size:28px} header p{color:#9aa3b2;margin:8px 0 0}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:28px;padding:24px 40px 48px}
+.card{background:#161b23;border:1px solid #262d39;border-radius:14px;overflow:hidden;color:inherit;text-decoration:none;transition:.15s}
+.card:hover{border-color:#4aa3ff;transform:translateY(-2px)}
+.card img{width:100%;display:block;aspect-ratio:1280/800}
+.meta{padding:14px 18px 18px} h2{margin:0 0 6px;font-size:19px} h2 span{color:#4aa3ff;font-family:Menlo,monospace;margin-right:10px}
+.meta p{margin:0 0 10px;color:#c5cbd6;line-height:1.5} dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:14px}
+dt{color:#7d8696} dd{margin:0;color:#c5cbd6}
+</style><header><h1>OSView Mac 版：十種設計稿</h1><p>數字都是這台 Mac mini（M4）實測的真實數值。點圖片打開原尺寸（1280×800）的設計稿。</p></header>
+<div class="grid"><a class="card" href="01-classic.html" target="_blank"><img src="shots/01-classic.png" alt="原版延續"><div class="meta"><h2><span>01</span>原版延續</h2><p>Windows 版的長相直接搬到 Mac：發光曲線小卡、側欄縮圖、環形儀表。</p><dl><dt>適合</dt><dd>已經用慣 Windows 版、想兩邊一致</dd><dt>實作難度</dt><dd>最低：Rust 版已經畫過的東西幾乎全部沿用</dd></dl></div></a>
+<a class="card" href="02-liquid-glass.html" target="_blank"><img src="shots/02-liquid-glass.png" alt="macOS 液態玻璃"><div class="meta"><h2><span>02</span>macOS 液態玻璃</h2><p>像 Apple 自家的活動監視器：毛玻璃側欄、分組清單、柔和曲線。</p><dl><dt>適合</dt><dd>想要像 Mac 原生 App</dd><dt>實作難度</dt><dd>偏高：透出桌面的毛玻璃要另外接 macOS 的元件</dd></dl></div></a>
+<a class="card" href="03-die-map.html" target="_blank"><img src="shots/03-die-map.png" alt="M4 晶片剖面圖"><div class="meta"><h2><span>03</span>M4 晶片剖面圖</h2><p>畫面主角是一張晶片示意圖，各區塊用顏色表示溫度、亮度表示忙碌。</p><dl><dt>適合</dt><dd>喜歡硬體、想看見晶片在做什麼</dd><dt>實作難度</dt><dd>中：發光多，要注意每幀模糊的成本</dd></dl></div></a>
+<a class="card" href="04-cockpit.html" target="_blank"><img src="shots/04-cockpit.png" alt="跑車儀表艙"><div class="meta"><h2><span>04</span>跑車儀表艙</h2><p>五顆指針錶（兩叢集時脈、溫度、功耗、風扇）加每核心曲線。</p><dl><dt>適合</dt><dd>想一眼看到「多快、多熱」</dd><dt>實作難度</dt><dd>中：刻度、指針要用角度算，金屬質感要慢慢調</dd></dl></div></a>
+<a class="card" href="05-terminal.html" target="_blank"><img src="shots/05-terminal.png" alt="終端機磷光"><div class="meta"><h2><span>05</span>終端機磷光</h2><p>琥珀色 CRT 終端機，用字元方塊畫圖，像進化版 htop。</p><dl><dt>適合</dt><dd>喜歡終端機、htop 的開發者</dd><dt>實作難度</dt><dd>中：字元要自己畫成圖形；整頁光暈要量效能</dd></dl></div></a>
+<a class="card" href="06-grafana.html" target="_blank"><img src="shots/06-grafana.png" alt="專業監控疊圖"><div class="meta"><h2><span>06</span>專業監控疊圖</h2><p>淺色維運儀表板：10 顆核心疊成一張大圖，有十字游標與數值表。</p><dl><dt>適合</dt><dd>要精準比較、資訊密度高</dd><dt>實作難度</dt><dd>中：文字排版量大、游標互動要自己做</dd></dl></div></a>
+<a class="card" href="07-heatmap.html" target="_blank"><img src="shots/07-heatmap.png" alt="熱力瀑布圖"><div class="meta"><h2><span>07</span>熱力瀑布圖</h2><p>每顆核心一條色帶，顏色越熱越忙，一眼看出 60 秒內誰忙過。</p><dl><dt>適合</dt><dd>想抓「剛剛誰在吃 CPU」</dd><dt>實作難度</dt><dd>低到中：色帶平滑捲動要處理</dd></dl></div></a>
+<a class="card" href="08-swiss.html" target="_blank"><img src="shots/08-swiss.png" alt="瑞士極簡（淺色）"><div class="meta"><h2><span>08</span>瑞士極簡（淺色）</h2><p>像印刷品：超大細體數字、細線、留白、只用紅色點綴。</p><dl><dt>適合</dt><dd>重視美感、資訊少而精</dd><dt>實作難度</dt><dd>低：要用系統的 SF Mono 細字重</dd></dl></div></a>
+<a class="card" href="09-synthwave.html" target="_blank"><img src="shots/09-synthwave.png" alt="霓虹合成波"><div class="meta"><h2><span>09</span>霓虹合成波</h2><p>80 年代復古：夕陽、透視格線、霓虹山脈曲線、鉻金屬字。</p><dl><dt>適合</dt><dd>把它當桌面擺飾、要華麗</dd><dt>實作難度</dt><dd>中：十幾條霓虹光暈要用離屏快取</dd></dl></div></a>
+<a class="card" href="10-bento.html" target="_blank"><img src="shots/10-bento.png" alt="Bento 小工具牆"><div class="meta"><h2><span>10</span>Bento 小工具牆</h2><p>不分頁，7 個區塊大小不一拼成一整面，點方塊展開詳細頁。</p><dl><dt>適合</dt><dd>想一頁看完整台機器</dd><dt>實作難度</dt><dd>低：方塊陰影快取起來就好</dd></dl></div></a></div></html>

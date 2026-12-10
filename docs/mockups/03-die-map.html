@@ -1,0 +1,406 @@
+<!doctype html>
+<!--
+  OSView Mac 版設計稿 03：晶片剖面圖。
+  畫面主角是一張 Apple M4 的示意俯視圖（不是真實布局），每一區依溫度上色、依使用率決定亮度；
+  CPU 頁把效能核心與節能核心兩個叢集點亮，其他區塊壓暗，並用標註線把叢集連到右側細節。
+  整張圖是單一內嵌 SVG，由下方腳本用固定種子的亂數產生歷史曲線，不連網。
+-->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>OSView：晶片剖面圖</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1280px; height: 800px; overflow: hidden; background: #0e0c16; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<svg id="v" width="1280" height="800" viewBox="0 0 1280 800" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+(() => {
+  const CJK = `"PingFang TC", -apple-system, sans-serif`;
+  const MONO = `"SF Mono", Menlo, monospace`;
+  const C = {
+    ink: '#0e0c16', nav: '#12101c', line: '#272238', text: '#dcd9ea', dim: '#8d89a6', faint: '#5d5975',
+    gold: '#c9a24e', goldDim: '#7a6431', die: '#1c1929', pkg: '#151320',
+  };
+
+  // ---- 固定種子亂數與擬真歷史曲線 ----
+  function rng(a) {
+    return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  function series(seed, o) {
+    const { n = 120, mean, end, vol, spike = 0.04, amp, min = 0, max = 100, burst = 0.02 } = o;
+    const r = rng(seed); let v = mean, calm = 0, b = 0; const out = [];
+    for (let i = 0; i < n; i++) {
+      if (calm <= 0 && r() < 0.03) calm = 8 + Math.floor(r() * 18);
+      if (b <= 0 && r() < burst) b = 3 + Math.floor(r() * 6);
+      const k = calm > 0 ? 0.22 : 1; calm--;
+      v += (mean - v) * 0.15 + (r() - 0.5) * 2 * vol * k;
+      let x = v;
+      if (b > 0) { x += amp * 0.6 * (0.6 + r() * 0.4); b--; }
+      else if (r() < spike) x += amp * (0.3 + r() * 0.7);
+      out.push(Math.min(max, Math.max(min, x)));
+    }
+    const K = 8;
+    for (let i = n - K; i < n; i++) { const w = (i - (n - K) + 1) / K; out[i] = out[i] * (1 - w) + end * w; }
+    out[n - 1] = end; return out;
+  }
+  function pathOf(s, x, y, w, h, lo, hi) {
+    return s.map((v, i) => `${i ? 'L' : 'M'}${(x + i / (s.length - 1) * w).toFixed(1)} ${(y + h - (v - lo) / (hi - lo) * h).toFixed(1)}`).join('');
+  }
+
+  // ---- 溫度色階：一條色階只代表溫度 ----
+  const STOPS = [[35, [59, 63, 158]], [45, [31, 143, 176]], [50, [47, 179, 154]], [54, [201, 179, 71]],
+                 [58, [226, 166, 58]], [66, [240, 103, 46]], [80, [255, 47, 90]]];
+  function heatRGB(t) {
+    if (t <= STOPS[0][0]) return STOPS[0][1];
+    for (let i = 1; i < STOPS.length; i++) {
+      if (t <= STOPS[i][0]) {
+        const [t0, a] = STOPS[i - 1], [t1, b] = STOPS[i], f = (t - t0) / (t1 - t0);
+        return a.map((c, k) => Math.round(c + (b[k] - c) * f));
+      }
+    }
+    return STOPS[STOPS.length - 1][1];
+  }
+  const rgb = (a, m = 0) => `rgb(${a.map(c => Math.round(c + (255 - c) * m)).join(',')})`;
+  const heat = (t, m = 0) => rgb(heatRGB(t), m);
+
+  // ---- 小工具 ----
+  let s = '';
+  const T = (x, y, str, o = {}) => {
+    const f = o.mono ? MONO : CJK;
+    s += `<text x='${x}' y='${y}' font-family='${f}' font-size='${o.size || 12}' fill='${o.fill || C.text}'` +
+      ` text-anchor='${o.anchor || 'start'}' font-weight='${o.weight || 400}'` +
+      (o.ls ? ` letter-spacing='${o.ls}'` : '') + (o.op ? ` opacity='${o.op}'` : '') + `>${str}</text>`;
+  };
+  const R = (x, y, w, h, o = {}) => {
+    s += `<rect x='${x}' y='${y}' width='${w}' height='${h}' rx='${o.rx || 0}' fill='${o.fill || 'none'}'` +
+      (o.stroke ? ` stroke='${o.stroke}' stroke-width='${o.sw || 1}'` : '') +
+      (o.op != null ? ` opacity='${o.op}'` : '') + (o.filter ? ` filter='url(#${o.filter})'` : '') + `/>`;
+  };
+
+  // ---- 真實數值 ----
+  const P = [
+    { n: 'P0', u: 9, g: 1.85, seed: 11, mean: 6, vol: 3, amp: 30 },
+    { n: 'P1', u: 3, g: 1.98, seed: 12, mean: 3, vol: 2, amp: 22 },
+    { n: 'P2', u: 1, g: 1.97, seed: 13, mean: 2, vol: 1.5, amp: 18 },
+    { n: 'P3', u: 1, g: 2.31, seed: 14, mean: 2, vol: 1.5, amp: 26 },
+  ];
+  const E = [
+    { n: 'E0', u: 52, g: 2.10, seed: 21, mean: 46, vol: 9, amp: 30 },
+    { n: 'E1', u: 39, g: 2.09, seed: 22, mean: 36, vol: 8, amp: 30 },
+    { n: 'E2', u: 30, g: 2.07, seed: 23, mean: 27, vol: 7, amp: 28 },
+    { n: 'E3', u: 20, g: 2.06, seed: 24, mean: 19, vol: 6, amp: 26 },
+    { n: 'E4', u: 13, g: 2.05, seed: 25, mean: 12, vol: 4, amp: 24 },
+    { n: 'E5', u: 8,  g: 1.99, seed: 26, mean: 7,  vol: 3, amp: 20 },
+  ];
+  const TP = 58.6, TPmax = 62.2, TE = 54.6, TEmax = 59.8, TG = 50.5, TMEM = 44.9, TSSD = 43.8;
+
+  // ---- defs ----
+  s += `<defs>
+    <filter id='glow' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='9'/></filter>
+    <filter id='glowS' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='3'/></filter>
+    <radialGradient id='bg' cx='0.42' cy='0.5' r='0.7'>
+      <stop offset='0' stop-color='#1a1628'/><stop offset='1' stop-color='${C.ink}'/></radialGradient>
+    <linearGradient id='sheen' x1='0' y1='0' x2='1' y2='1'>
+      <stop offset='0' stop-color='#6a4fd0' stop-opacity='.16'/>
+      <stop offset='.35' stop-color='#2aa7b5' stop-opacity='.06'/>
+      <stop offset='.6' stop-color='#000' stop-opacity='0'/>
+      <stop offset='.85' stop-color='#c07a3a' stop-opacity='.10'/>
+      <stop offset='1' stop-color='#d4a04a' stop-opacity='.14'/></linearGradient>
+    <pattern id='tr' width='5' height='5' patternUnits='userSpaceOnUse'>
+      <path d='M0 .5H5' stroke='#fff' stroke-opacity='.035'/></pattern>
+    <pattern id='trv' width='24' height='24' patternUnits='userSpaceOnUse'>
+      <path d='M.5 0V24' stroke='#fff' stroke-opacity='.03'/></pattern>
+    <linearGradient id='legend' x1='0' x2='1'>
+      ${STOPS.map(([t, c]) => `<stop offset='${((t - 35) / 45).toFixed(3)}' stop-color='${rgb(c)}'/>`).join('')}
+    </linearGradient>
+  </defs>`;
+
+  // ---- 視窗底 ----
+  R(0, 0, 1280, 800, { fill: 'url(#bg)' });
+  R(0, 0, 176, 800, { fill: C.nav });
+  s += `<path d='M176.5 0V800' stroke='${C.line}'/>`;
+  // 紅黃綠
+  [['#ff5f57', 20], ['#febc2e', 40], ['#28c840', 60]].forEach(([c, x]) =>
+    s += `<circle cx='${x}' cy='20' r='6' fill='${c}'/>`);
+
+  // ---- 左側導覽：每一頁用一個小晶片圖示標出它對應的區域 ----
+  // 晶片內部座標（以 628×630 的晶片為準），導覽小圖與大圖共用
+  const DW = 628, DH = 630;
+  const REG = {
+    mem: [[18, 18, 288, 32], [322, 18, 288, 32]],
+    gpu: [[18, 62, 282, 290]],
+    slc: [[18, 364, 282, 76]],
+    ne: [[18, 452, 282, 96]],
+    p: [[316, 62, 294, 256]],
+    e: [[316, 330, 294, 218]],
+    media: [[18, 560, 132, 52]], disp: [[158, 560, 142, 52]],
+    ssd: [[316, 560, 124, 52]], tb: [[448, 560, 92, 52]], sep: [[548, 560, 62, 52]],
+  };
+  const NAV = [
+    { k: 'CPU', sub: '18%　1.90 GHz', regs: ['p', 'e'], on: true },
+    { k: '記憶體', sub: '23 / 24 GB', regs: ['mem'] },
+    { k: '磁碟', sub: '讀 1.2 MB/s', regs: ['ssd'] },
+    { k: '網路', sub: '收 384 Kbps', regs: ['tb'] },
+    { k: 'GPU', sub: '27%　763 MHz', regs: ['gpu'] },
+    { k: 'Neural Engine', sub: '閒置', regs: ['ne'] },
+    { k: '功耗與散熱', sub: '6.6 W　1000 rpm', regs: ['all'] },
+  ];
+  NAV.forEach((it, i) => {
+    const y = 52 + i * 70;
+    if (it.on) {
+      R(10, y, 156, 60, { rx: 8, fill: '#1f1a30' });
+      R(10, y + 14, 3, 32, { rx: 1.5, fill: C.gold });
+    }
+    // 小晶片
+    const gx = 22, gy = y + 14, gw = 30, gh = 30, sx = gw / DW, sy = gh / DH;
+    R(gx, gy, gw, gh, { rx: 2, fill: '#1b1828', stroke: it.on ? C.goldDim : '#3a3450' });
+    Object.entries(REG).forEach(([key, rs]) => rs.forEach(([x, y2, w, h]) => {
+      const lit = it.regs.includes(key) || it.regs.includes('all');
+      R(gx + x * sx, gy + y2 * sy, Math.max(1, w * sx - .6), Math.max(1, h * sy - .6),
+        { fill: lit ? (it.on ? C.gold : '#a59fc4') : '#2d2840' });
+    }));
+    T(64, y + 27, it.k, { size: 14, fill: it.on ? '#fff' : C.text, weight: it.on ? 600 : 400 });
+    T(64, y + 45, it.sub, { size: 11, fill: it.on ? '#d9c08a' : C.dim, mono: true });
+  });
+  T(22, 712, 'Mac mini（M4）', { size: 12, fill: C.dim });
+  T(22, 730, 'macOS 27.2.1', { size: 11, fill: C.faint, mono: true });
+  T(22, 747, '運作時間 3 天 21:34', { size: 11, fill: C.faint });
+
+  // ---- 頁首 ----
+  T(192, 64, 'CPU', { size: 26, weight: 600, fill: '#f1eefb' });
+  T(256, 64, 'Apple M4　10 核：4 顆效能核心＋6 顆節能核心', { size: 12, fill: C.dim });
+  T(848, 64, '示意俯視圖，非實際布局', { size: 11, fill: C.faint, anchor: 'end' });
+
+  // ---- 封裝與晶片 ----
+  const PX = 192, PY = 82, DX = 206, DY = 96;
+  R(PX, PY, 656, 658, { rx: 10, fill: C.pkg, stroke: '#2a253c' });
+  // 封裝角上的定位記號
+  [[PX + 8, PY + 8], [PX + 648, PY + 8], [PX + 8, PY + 650], [PX + 648, PY + 650]].forEach(([x, y], i) => {
+    const dx = i % 2 ? -1 : 1, dy = i > 1 ? -1 : 1;
+    s += `<path d='M${x} ${y + dy * 10}V${y}H${x + dx * 10}' stroke='${C.goldDim}' fill='none' stroke-width='1.2'/>`;
+  });
+  R(DX, DY, DW, DH, { rx: 3, fill: C.die, stroke: '#3b3552' });
+  R(DX, DY, DW, DH, { rx: 3, fill: 'url(#tr)' });
+  R(DX, DY, DW, DH, { rx: 3, fill: 'url(#trv)' });
+  R(DX, DY, DW, DH, { rx: 3, fill: 'url(#sheen)' });
+  // 打線墊：沿晶片四邊的小金片
+  for (let x = DX + 14; x < DX + DW - 10; x += 12) {
+    R(x, DY + 5, 6, 5, { fill: C.gold, op: .55 }); R(x, DY + DH - 10, 6, 5, { fill: C.gold, op: .55 });
+  }
+  for (let y = DY + 16; y < DY + DH - 14; y += 12) {
+    R(DX + 5, y, 5, 6, { fill: C.gold, op: .55 }); R(DX + DW - 10, y, 5, 6, { fill: C.gold, op: .55 });
+  }
+
+  // 壓暗的非 CPU 區塊
+  function dimBlock(key, label, value, temp, o = {}) {
+    REG[key].forEach(([x, y, w, h], i) => {
+      const ax = DX + x, ay = DY + y;
+      R(ax, ay, w, h, { rx: 3, fill: '#211d31', stroke: '#342e48' });
+      if (temp != null) R(ax, ay, w, h, { rx: 3, fill: heat(temp), op: .10 });
+      if (i === 0 || o.labelAll) {
+        T(ax + 8, ay + (o.ly || 15), label, { size: o.ls || 11, fill: '#9a95b5' });
+        if (value) T(ax + w - 8, ay + (o.ly || 15), value, { size: o.vs || 11, fill: '#9a95b5', anchor: 'end', mono: true });
+      }
+    });
+  }
+  // 記憶體控制器
+  dimBlock('mem', '記憶體控制器', '44.9 °C', TMEM, { labelAll: true, ly: 20 });
+  // GPU：10 核方格
+  {
+    const [x, y, w, h] = REG.gpu[0], ax = DX + x, ay = DY + y;
+    R(ax, ay, w, h, { rx: 3, fill: '#211d31', stroke: '#342e48' });
+    T(ax + 8, ay + 17, 'GPU 10 核', { size: 11, fill: '#9a95b5' });
+    T(ax + w - 8, ay + 17, '27%　50.5 °C', { size: 11, fill: '#9a95b5', anchor: 'end', mono: true });
+    const cw = (w - 16 - 4) / 2, ch = (h - 30 - 30 - 16) / 5;
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 2; c++) {
+      const cx = ax + 8 + c * (cw + 4), cy = ay + 26 + r * (ch + 4);
+      R(cx, cy, cw, ch, { rx: 2, fill: heat(TG), op: .13 });
+      R(cx, cy, cw, ch, { rx: 2, stroke: heat(TG), sw: .8, op: .25 });
+      T(cx + 6, cy + 14, `G${r * 2 + c}`, { size: 9, fill: '#77738f', mono: true });
+    }
+    R(ax + 8, ay + h - 26, w - 16, 18, { rx: 2, fill: '#2a2540' });
+    T(ax + 14, ay + h - 13, 'GPU 共用快取', { size: 9.5, fill: '#77738f' });
+  }
+  dimBlock('slc', '系統層級快取', '', null, { ly: 18 });
+  // SLC 內部的快取陣列紋理
+  for (let i = 0; i < 8; i++) R(DX + 26 + i * 34, DY + 364 + 30, 28, 38, { rx: 1, fill: '#2a2540', op: .8 });
+  // Neural Engine 16 核
+  {
+    const [x, y, w, h] = REG.ne[0], ax = DX + x, ay = DY + y;
+    R(ax, ay, w, h, { rx: 3, fill: '#211d31', stroke: '#342e48' });
+    T(ax + 8, ay + 17, 'Neural Engine 16 核', { size: 11, fill: '#9a95b5' });
+    T(ax + w - 8, ay + 17, '閒置　0 次/秒', { size: 11, fill: '#9a95b5', anchor: 'end' });
+    const cw = (w - 16 - 7 * 4) / 8;
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 8; c++)
+      R(ax + 8 + c * (cw + 4), ay + 28 + r * 32, cw, 28, { rx: 2, fill: '#29243b', stroke: '#363050', sw: .8 });
+  }
+  dimBlock('media', '媒體引擎', '', null, { ly: 20 });
+  dimBlock('disp', '顯示引擎', '', null, { ly: 20 });
+  dimBlock('ssd', 'SSD 控制器', '', TSSD, { ly: 20 });
+  T(DX + 316 + 8, DY + 560 + 38, '43.8 °C', { size: 11, fill: '#9a95b5', mono: true });
+  dimBlock('tb', 'Thunderbolt', '', null, { ly: 20, ls: 10 });
+  T(DX + 448 + 8, DY + 560 + 38, '與網路', { size: 10, fill: '#77738f' });
+  dimBlock('sep', '安全', '', null, { ly: 20, ls: 10 });
+  T(DX + 548 + 8, DY + 560 + 38, '隔離區', { size: 10, fill: '#9a95b5' });
+
+  // ---- CPU 叢集：顏色＝叢集溫度，亮度＝各核使用率 ----
+  function cluster(key, temp, cores, cols, rows, label) {
+    const [x, y, w, h] = REG[key][0], ax = DX + x, ay = DY + y, col = heat(temp);
+    // 叢集外框發光
+    R(ax - 2, ay - 2, w + 4, h + 4, { rx: 6, fill: 'none', stroke: col, sw: 5, op: .8, filter: 'glow' });
+    R(ax, ay, w, h, { rx: 4, fill: '#1d1a2a', stroke: col, sw: 1.4 });
+    R(ax, ay, w, h, { rx: 4, fill: col, op: .06 });
+    const pad = 8, gap = 8, l2 = 20;
+    const cw = (w - pad * 2 - gap * (cols - 1)) / cols;
+    const ch = (h - pad * 2 - gap * (rows - 1) - l2 - 6) / rows;
+    cores.forEach((c, i) => {
+      const cx = ax + pad + (i % cols) * (cw + gap), cy = ay + pad + Math.floor(i / cols) * (ch + gap);
+      const u = c.u / 100;
+      const hist = series(c.seed, { mean: c.mean, end: c.u, vol: c.vol, amp: c.amp });
+      // 發光：亮度跟使用率走
+      R(cx - 1, cy - 1, cw + 2, ch + 2, { rx: 4, fill: col, op: Math.min(1, 0.18 + 1.4 * u), filter: 'glow' });
+      R(cx, cy, cw, ch, { rx: 3, fill: '#191624' });
+      R(cx, cy, cw, ch, { rx: 3, fill: col, op: 0.08 + 0.55 * u });
+      R(cx, cy, cw, ch, { rx: 3, stroke: rgb(heatRGB(temp), .25), sw: 1, op: .85 });
+      // 嵌入曲線
+      const big = cw > 110;
+      const gy = cy + (big ? 28 : 26), gh = ch - (big ? 48 : 44), gx = cx + 6, gw = cw - 12;
+      const d = pathOf(hist, gx, gy, gw, gh, 0, 100);
+      s += `<path d='${d}L${gx + gw} ${gy + gh}L${gx} ${gy + gh}Z' fill='${col}' opacity='.28'/>`;
+      s += `<path d='${d}' fill='none' stroke='${rgb(heatRGB(temp), .55)}' stroke-width='1.1' stroke-linejoin='round'/>`;
+      s += `<path d='M${gx} ${gy + gh + .5}H${gx + gw}' stroke='#fff' stroke-opacity='.10'/>`;
+      T(cx + 8, cy + 18, c.n, { size: big ? 13 : 12, weight: 600, fill: '#f3efff', mono: true });
+      T(cx + cw - 8, cy + 18, `${c.u}%`, { size: big ? 15 : 13, weight: 700, fill: '#fff', anchor: 'end', mono: true });
+      T(cx + 8, cy + ch - 8, `${c.g.toFixed(2)} GHz`, { size: big ? 11 : 10, fill: '#cfcae3', mono: true });
+    });
+    R(ax + pad, ay + h - pad - l2, w - pad * 2, l2, { rx: 2, fill: col, op: .16 });
+    T(ax + pad + 8, ay + h - pad - 6, label, { size: 10, fill: rgb(heatRGB(temp), .3) });
+  }
+  cluster('p', TP, P, 2, 2, '效能核心叢集　共用 L2 快取');
+  cluster('e', TE, E, 3, 2, '節能核心叢集　共用 L2 快取');
+
+  // 晶片上的蝕刻字
+  T(DX + 300 - 8, DY + 364 + 18, 'APPLE M4', { size: 9, fill: '#5d5778', anchor: 'end', mono: true, ls: 2 });
+
+  // ---- 標註線：從叢集牽到右側細節 ----
+  function leader(y0, y1, temp) {
+    const col = heat(temp), x0 = DX + 610;
+    s += `<circle cx='${x0}' cy='${y0}' r='3.5' fill='${col}'/>`;
+    s += `<path d='M${x0} ${y0}H${854}L${870} ${y1}H1262' fill='none' stroke='${col}' stroke-width='1.2' opacity='.9'/>`;
+  }
+  leader(DY + 62 + 34, 112, TP);
+  leader(DY + 330 + 34, 372, TE);
+
+  // ---- 右側細節 ----
+  const RX = 872, RW = 390;
+  function clusterPanel(y, title, temp, avg, max, ghz, lim, tAvg, tMax, cores, hist, seedNote) {
+    const col = heat(temp), colL = rgb(heatRGB(temp), .35);
+    T(RX, y, title, { size: 15, weight: 600, fill: colL });
+    T(RX + RW, y, `${cores[0].n}–${cores[cores.length - 1].n}`, { size: 11, fill: C.dim, anchor: 'end', mono: true });
+    // 時脈大字＋溫度
+    T(RX, y + 50, ghz.toFixed(2), { size: 38, weight: 600, fill: '#fff', mono: true });
+    T(RX + 98, y + 50, 'GHz　叢集平均時脈', { size: 12, fill: C.dim });
+    T(RX + RW, y + 50, `${tAvg.toFixed(1)} °C`, { size: 24, weight: 600, fill: colL, anchor: 'end', mono: true });
+    T(RX + RW, y + 68, `平均溫度，最高 ${tMax.toFixed(1)} °C`, { size: 11, fill: C.dim, anchor: 'end' });
+    // 時脈條
+    const by = y + 78;
+    R(RX, by, 230, 4, { rx: 2, fill: '#2a2540' });
+    R(RX, by, 230 * ghz / lim, 4, { rx: 2, fill: col });
+    T(RX, by + 18, `上限 ${lim.toFixed(2)} GHz`, { size: 10.5, fill: C.faint });
+    // 60 秒時脈曲線
+    const gx = RX, gy = y + 108, gw = RW, gh = 58;
+    R(gx, gy, gw, gh, { fill: '#ffffff', op: .02 });
+    [0.25, 0.5, 0.75].forEach(f => s += `<path d='M${gx} ${gy + gh * f}H${gx + gw}' stroke='#fff' stroke-opacity='.05'/>`);
+    s += `<path d='M${gx} ${gy + .5}H${gx + gw}' stroke='${col}' stroke-opacity='.45' stroke-dasharray='3 3'/>`;
+    const d = pathOf(hist, gx, gy, gw, gh, 0, lim);
+    s += `<path d='${d}L${gx + gw} ${gy + gh}L${gx} ${gy + gh}Z' fill='${col}' opacity='.16'/>`;
+    s += `<path d='${d}' fill='none' stroke='${colL}' stroke-width='1.3' stroke-linejoin='round'/>`;
+    T(gx, gy + gh + 14, '60 秒前', { size: 10, fill: C.faint });
+    T(gx + gw, gy + gh + 14, '現在', { size: 10, fill: C.faint, anchor: 'end' });
+    T(gx + gw / 2, gy + gh + 14, '叢集時脈歷史', { size: 10, fill: C.faint, anchor: 'middle' });
+    // 各核時脈
+    const cy = y + 206, cwid = RW / cores.length;
+    cores.forEach((c, i) => {
+      const x = RX + i * cwid;
+      T(x, cy, c.n, { size: 10.5, fill: C.dim, mono: true });
+      T(x, cy + 18, c.g.toFixed(2), { size: cores.length > 4 ? 13 : 15, fill: C.text, mono: true });
+    });
+  }
+  const histP = series(31, { mean: 1.6, end: 1.90, vol: 0.35, amp: 2.4, max: 4.46, spike: 0.05 });
+  const histE = series(32, { mean: 1.9, end: 2.06, vol: 0.22, amp: 0.8, max: 2.89, spike: 0.05 });
+  clusterPanel(104, '效能核心叢集', TP, 0, 0, 1.90, 4.46, TP, TPmax, P, histP);
+  clusterPanel(364, '節能核心叢集', TE, 0, 0, 2.06, 2.89, TE, TEmax, E, histE);
+
+  // 整體
+  {
+    const y = 622;
+    T(RX, y, 'CPU 整體', { size: 15, weight: 600, fill: C.text });
+    s += `<path d='M${RX} ${y + 8}H${RX + RW}' stroke='${C.line}'/>`;
+    T(RX, y + 54, '18', { size: 40, weight: 600, fill: '#fff', mono: true });
+    T(RX + 50, y + 54, '%', { size: 16, fill: C.dim, mono: true });
+    T(RX, y + 74, '整體使用率', { size: 11, fill: C.dim });
+    const cells = [
+      ['CPU 功耗', '2.2 W', '全速約 12.6 W'],
+      ['處理程序', '1041', ''],
+      ['執行緒', '5301', ''],
+      ['平均負載（1／5／15 分）', '2.97 2.87 2.59', ''],
+    ];
+    const pos = [[RX + 100, y + 34], [RX + 250, y + 34], [RX + 330, y + 34], [RX + 100, y + 86]];
+    cells.forEach(([k, v, note], i) => {
+      const [x, yy] = pos[i];
+      T(x, yy, k, { size: 11, fill: C.dim });
+      T(x, yy + 20, v, { size: 16, fill: C.text, mono: true, weight: 500 });
+      if (note) T(x + 58, yy + 20, note, { size: 10.5, fill: C.faint });
+    });
+    T(RX + 250, y + 86, '運作時間', { size: 11, fill: C.dim });
+    T(RX + 250, y + 106, '3 天 21:34', { size: 16, fill: C.text, mono: true, weight: 500 });
+  }
+
+  // ---- 底列：圖例與設定 ----
+  s += `<path d='M176 752.5H1280' stroke='${C.line}'/>`;
+  R(177, 753, 1103, 47, { fill: '#110f1a' });
+  T(192, 781, '顏色＝溫度', { size: 11, fill: C.dim });
+  R(256, 772, 150, 8, { rx: 4, fill: 'url(#legend)' });
+  T(256, 795, '35', { size: 9.5, fill: C.faint, mono: true });
+  T(406, 795, '80 °C', { size: 9.5, fill: C.faint, mono: true, anchor: 'end' });
+  T(420, 781, '亮度＝使用率', { size: 11, fill: C.dim });
+  // 圖例上標出兩個叢集目前的位置
+  [[TP, 'P'], [TE, 'E']].forEach(([t, k]) => {
+    const x = 256 + (t - 35) / 45 * 150;
+    s += `<path d='M${x - 3.5} 764L${x + 3.5} 764L${x} 770Z' fill='${heat(t, .3)}'/>`;
+    T(x, 761, k, { size: 9, fill: heat(t, .3), anchor: 'middle', mono: true, weight: 700 });
+  });
+
+  function seg(x, label, opts, on, unit) {
+    T(x, 781, label, { size: 11.5, fill: C.dim });
+    let bx = x + 58;
+    R(bx - 3, 765, opts.length * 32 + 4, 26, { rx: 6, fill: '#1b1828', stroke: '#2c2740' });
+    opts.forEach(v => {
+      if (v === on) R(bx, 768, 30, 20, { rx: 4, fill: C.gold });
+      T(bx + 15, 782, String(v), { size: 11, fill: v === on ? '#1a1406' : C.text, anchor: 'middle', mono: true, weight: v === on ? 700 : 400 });
+      bx += 32;
+    });
+    T(bx + 6, 781, unit, { size: 11, fill: C.faint });
+  }
+  seg(560, '更新頻率', [30, 20, 10, 5, 2, 1], 2, '次/秒');
+  seg(882, '曲線速度', [30, 20, 10, 5, 4, 2, 1], 10, '倍');
+
+  document.getElementById('v').innerHTML = s;
+})();
+</script>
+</body>
+</html>
+<!--
+==== AI-NOTES ====
+AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+2026-12-10 色階只代表溫度，亮度代表使用率：效能核心使用率只有 1–9%，若用使用率上色整個叢集會變黑，
+  但它其實是最熱的區塊（58.6 °C），而 CPU 頁要強調它。
+2026-12-10 簡報沒給每顆核心的溫度、GPU 每核使用率、快取大小、製程，所以畫面上一律不寫數字，別補編造值。
+2026-12-10 REG 是晶片內部座標（628×630），大圖和左側導覽小晶片圖共用；改布局只改 REG 與 cluster/dimBlock 的呼叫。
+2026-12-10 截圖驗證：Chrome 無頭模式 --window-size=1280,800，輸出 mockups/shots/03-die-map.png。
+==== END AI-NOTES ====
+-->

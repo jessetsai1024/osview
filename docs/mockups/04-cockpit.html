@@ -1,0 +1,400 @@
+<!doctype html>
+<!--
+  OSView Mac 版設計稿 04：儀表艙。
+  像高級跑車或飛機的儀表板：上半是五顆圓弧指針錶（效能核心時脈、節能核心時脈、CPU 溫度、CPU 功耗、風扇），
+  有刻度、綠黃紅區、上限紅線與指針；下半是十顆核心的即時曲線，排成飛行紀錄器那種一條一軌的長條（效能核心、節能核心各一欄）。
+  整張圖是單一內嵌 SVG，由下方腳本用固定種子的亂數產生歷史曲線，不連網。
+-->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>OSView：儀表艙</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1280px; height: 800px; overflow: hidden; background: #0c0d0f; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<svg id="v" width="1280" height="800" viewBox="0 0 1280 800" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+(() => {
+  const CJK = `"PingFang TC", -apple-system, sans-serif`;
+  const MONO = `"SF Mono", Menlo, monospace`;
+  const C = {
+    lume: '#ebe4cb', lumeDim: '#8f8a78', orange: '#ff6a1f', orangeL: '#ff9a5c',
+    green: '#4fbf74', yellow: '#e6bd3a', red: '#e8413c',
+    text: '#d9d9dc', dim: '#8a8c92', faint: '#55575d', line: '#2a2c31',
+  };
+
+  // ---- 固定種子亂數與擬真歷史曲線 ----
+  function rng(a) {
+    return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  function series(seed, o) {
+    const { n = 120, mean, end, vol, spike = 0.04, amp, min = 0, max = 100, burst = 0.02 } = o;
+    const r = rng(seed); let v = mean, calm = 0, b = 0; const out = [];
+    for (let i = 0; i < n; i++) {
+      if (calm <= 0 && r() < 0.03) calm = 8 + Math.floor(r() * 18);
+      if (b <= 0 && r() < burst) b = 3 + Math.floor(r() * 6);
+      const k = calm > 0 ? 0.22 : 1; calm--;
+      v += (mean - v) * 0.15 + (r() - 0.5) * 2 * vol * k;
+      let x = v;
+      if (b > 0) { x += amp * 0.6 * (0.6 + r() * 0.4); b--; }
+      else if (r() < spike) x += amp * (0.3 + r() * 0.7);
+      out.push(Math.min(max, Math.max(min, x)));
+    }
+    const K = 8;
+    for (let i = n - K; i < n; i++) { const w = (i - (n - K) + 1) / K; out[i] = out[i] * (1 - w) + end * w; }
+    out[n - 1] = end; return out;
+  }
+  function pathOf(s, x, y, w, h, lo, hi) {
+    return s.map((v, i) => `${i ? 'L' : 'M'}${(x + i / (s.length - 1) * w).toFixed(1)} ${(y + h - (v - lo) / (hi - lo) * h).toFixed(1)}`).join('');
+  }
+
+  // ---- 小工具 ----
+  let s = '';
+  const T = (x, y, str, o = {}) => {
+    const f = o.mono ? MONO : CJK;
+    s += `<text x='${x.toFixed ? x.toFixed(1) : x}' y='${y.toFixed ? y.toFixed(1) : y}' font-family='${f}' font-size='${o.size || 12}' fill='${o.fill || C.text}'` +
+      ` text-anchor='${o.anchor || 'start'}' font-weight='${o.weight || 400}'` +
+      (o.ls ? ` letter-spacing='${o.ls}'` : '') + (o.op != null ? ` opacity='${o.op}'` : '') +
+      (o.filter ? ` filter='url(#${o.filter})'` : '') + `>${str}</text>`;
+  };
+  const R = (x, y, w, h, o = {}) => {
+    s += `<rect x='${x}' y='${y}' width='${w}' height='${h}' rx='${o.rx || 0}' fill='${o.fill || 'none'}'` +
+      (o.stroke ? ` stroke='${o.stroke}' stroke-width='${o.sw || 1}'` : '') +
+      (o.op != null ? ` opacity='${o.op}'` : '') + (o.filter ? ` filter='url(#${o.filter})'` : '') + `/>`;
+  };
+  const rad = d => d * Math.PI / 180;
+  const pol = (cx, cy, r, d) => [cx + r * Math.cos(rad(d)), cy + r * Math.sin(rad(d))];
+  function arc(cx, cy, r, a0, a1) {
+    const [x0, y0] = pol(cx, cy, r, a0), [x1, y1] = pol(cx, cy, r, a1);
+    return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
+
+  // ---- defs ----
+  s += `<defs>
+    <filter id='glow' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='4'/></filter>
+    <filter id='glowS' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='1.6'/></filter>
+    <filter id='soft' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='10'/></filter>
+    <linearGradient id='fascia' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='#1b1c20'/><stop offset='1' stop-color='#0e0f11'/></linearGradient>
+    <linearGradient id='hood' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='#141518'/><stop offset='.5' stop-color='#0b0c0e'/><stop offset='1' stop-color='#101114'/></linearGradient>
+    <linearGradient id='bezel' x1='0' y1='0' x2='1' y2='1'>
+      <stop offset='0' stop-color='#d4d7dc'/><stop offset='.22' stop-color='#6d7076'/>
+      <stop offset='.5' stop-color='#2b2d31'/><stop offset='.78' stop-color='#73767c'/><stop offset='1' stop-color='#c3c6cb'/></linearGradient>
+    <radialGradient id='face' cx='.5' cy='.42' r='.62'>
+      <stop offset='0' stop-color='#25282d'/><stop offset='.75' stop-color='#141619'/><stop offset='1' stop-color='#0b0c0e'/></radialGradient>
+    <radialGradient id='hub' cx='.35' cy='.3' r='.8'>
+      <stop offset='0' stop-color='#e4e6ea'/><stop offset='.45' stop-color='#6b6e74'/><stop offset='1' stop-color='#1b1c1f'/></radialGradient>
+    <linearGradient id='glass' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='#fff' stop-opacity='.07'/><stop offset='.5' stop-color='#fff' stop-opacity='0'/></linearGradient>
+    <linearGradient id='lcd' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='#050606'/><stop offset='1' stop-color='#121416'/></linearGradient>
+    <linearGradient id='key' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='#2c2e33'/><stop offset='1' stop-color='#18191c'/></linearGradient>
+    <linearGradient id='keyOn' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='#34302c'/><stop offset='1' stop-color='#1d1a17'/></linearGradient>
+    <linearGradient id='laneP' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='${C.orange}' stop-opacity='.45'/><stop offset='1' stop-color='${C.orange}' stop-opacity='0'/></linearGradient>
+    <linearGradient id='laneE' x1='0' y1='0' x2='0' y2='1'>
+      <stop offset='0' stop-color='${C.lume}' stop-opacity='.35'/><stop offset='1' stop-color='${C.lume}' stop-opacity='0'/></linearGradient>
+  </defs>`;
+
+  // ---- 視窗與面板 ----
+  R(0, 0, 1280, 800, { fill: 'url(#fascia)' });
+  [['#ff5f57', 20], ['#febc2e', 40], ['#28c840', 60]].forEach(([c, x]) => s += `<circle cx='${x}' cy='22' r='6' fill='${c}'/>`);
+
+  // 頁面切換：一排有指示燈的實體按鍵
+  const PAGES = ['CPU', '記憶體', '磁碟', '網路', 'GPU', 'Neural Engine', '功耗與散熱'];
+  {
+    const widths = PAGES.map(p => p === 'Neural Engine' ? 124 : p === '功耗與散熱' ? 104 : 84);
+    const total = widths.reduce((a, b) => a + b, 0) + 6 * 6;
+    let x = 640 - total / 2;
+    R(x - 6, 7, total + 12, 32, { rx: 8, fill: '#08090a', stroke: '#26282c' });
+    PAGES.forEach((p, i) => {
+      const w = widths[i], on = i === 0;
+      R(x, 10, w, 26, { rx: 5, fill: on ? 'url(#keyOn)' : 'url(#key)', stroke: '#000' });
+      s += `<path d='M${x + 4} 10.8H${x + w - 4}' stroke='#fff' stroke-opacity='.10'/>`;
+      // 指示燈
+      if (on) R(x + 10, 20, 8, 6, { rx: 1.5, fill: C.orange, filter: 'glow' });
+      R(x + 10, 20, 8, 6, { rx: 1.5, fill: on ? C.orangeL : '#2f2a22' });
+      T(x + 26 + (w - 26) / 2 - 3, 28, p, { size: 12, fill: on ? '#fff' : '#9a9ca2', anchor: 'middle', weight: on ? 600 : 400 });
+      x += w + 6;
+    });
+  }
+  T(1258, 28, 'Mac mini（M4）', { size: 12, fill: C.dim, anchor: 'end' });
+
+  // 儀表罩
+  R(14, 48, 1252, 430, { rx: 30, fill: 'url(#hood)', stroke: '#24262a' });
+  s += `<path d='M44 48.8H1236' stroke='#fff' stroke-opacity='.06'/>`;
+
+  // ---- 指針錶 ----
+  const A0 = 150, SW = 240;
+  function gauge(g) {
+    const { cx, cy, r, lo, hi } = g, k = r / 180;
+    const ang = v => A0 + (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * SW;
+    // 外圈金屬與錶面
+    s += `<circle cx='${cx}' cy='${cy}' r='${r + 14 * k + 3}' fill='#050506'/>`;
+    s += `<circle cx='${cx}' cy='${cy}' r='${r + 12 * k}' fill='url(#bezel)'/>`;
+    s += `<circle cx='${cx}' cy='${cy}' r='${r + 4 * k}' fill='#060607'/>`;
+    s += `<circle cx='${cx}' cy='${cy}' r='${r}' fill='url(#face)'/>`;
+    // 色區：綠黃紅弧帶
+    (g.zones || []).forEach(([a, b, c]) => {
+      s += `<path d='${arc(cx, cy, r - 6 * k, ang(a), ang(b))}' stroke='${c}' stroke-width='${Math.max(3, 6 * k)}' fill='none' opacity='.9'/>`;
+    });
+    // 刻度：先畫一層模糊當夜光，再畫本體
+    let ticks = '';
+    for (let i = 0; ; i++) {
+      const v = lo + i * g.minor;
+      if (v > hi + 1e-9) break;
+      const isMaj = Math.abs(v / g.major - Math.round(v / g.major)) < 1e-6;
+      const isMid = g.mid && Math.abs(v / g.mid - Math.round(v / g.mid)) < 1e-6;
+      const len = (isMaj ? 18 : isMid ? 11 : 6) * k + (isMaj ? 2 : 0);
+      const r0 = r - 12 * k, r1 = r0 - len, a = ang(v);
+      const [x0, y0] = pol(cx, cy, r0, a), [x1, y1] = pol(cx, cy, r1, a);
+      const inRed = g.redFrom != null && v >= g.redFrom - 1e-9;
+      ticks += `<path d='M${x0.toFixed(2)} ${y0.toFixed(2)}L${x1.toFixed(2)} ${y1.toFixed(2)}' stroke='${inRed ? C.red : C.lume}'` +
+        ` stroke-width='${isMaj ? Math.max(1.6, 3 * k) : isMid ? 1.6 : 1}' opacity='${isMaj ? 1 : isMid ? .85 : .55}'/>`;
+    }
+    s += `<g filter='url(#glowS)' opacity='.55'>${ticks}</g>${ticks}`;
+    // 上限紅線
+    if (g.limit != null) {
+      const a = ang(g.limit), [x0, y0] = pol(cx, cy, r - 2, a), [x1, y1] = pol(cx, cy, r - 30 * k, a);
+      s += `<path d='M${x0} ${y0}L${x1} ${y1}' stroke='${g.limitC || C.red}' stroke-width='${Math.max(2.5, 4 * k)}' stroke-linecap='round'/>`;
+    }
+    // 數字
+    // 數字依字寬往內退，避免壓到長刻度：水平方向看半寬，垂直方向看半高
+    g.labels.forEach(v => {
+      const fs = Math.max(10, 22 * k), str = g.fmt ? g.fmt(v) : String(v), a = rad(ang(v));
+      const hw = fs * 0.31 * str.length, hh = fs * 0.38;
+      const inner = r - 30 * k - 2 - 6 * Math.max(k, .5);
+      const [x, y] = pol(cx, cy, inner - (hw * Math.abs(Math.cos(a)) + hh * Math.abs(Math.sin(a))), ang(v));
+      T(x, y + fs * 0.36, str, { size: fs, fill: g.redFrom != null && v >= g.redFrom ? C.red : C.lume, anchor: 'middle', mono: true, weight: 500 });
+    });
+    // 標記：各核時脈、最高值等小三角
+    (g.marks || []).forEach(m => {
+      const a = ang(m.v), rr = r - 12 * k + 1;
+      const [tx, ty] = pol(cx, cy, rr + 7 * Math.max(k, .6), a);
+      const [lx, ly] = pol(cx, cy, rr + 7 * Math.max(k, .6), a - 2.2 / Math.max(k, .5));
+      const [qx, qy] = pol(cx, cy, rr + 7 * Math.max(k, .6), a + 2.2 / Math.max(k, .5));
+      const [px, py] = pol(cx, cy, rr, a);
+      s += `<path d='M${px.toFixed(2)} ${py.toFixed(2)}L${lx.toFixed(2)} ${ly.toFixed(2)}L${qx.toFixed(2)} ${qy.toFixed(2)}Z' fill='${m.c}' opacity='${m.op || 1}'/>`;
+    });
+    // 錶內文字
+    if (g.title && !g.titleBelow) T(cx, cy - r * (g.titleY || 0.38), g.title, { size: Math.max(11, 15 * k), fill: C.lumeDim, anchor: 'middle' });
+    if (g.unitTop) T(cx, cy - r * (g.titleY || 0.38) + Math.max(13, 19 * k), g.unitTop, { size: Math.max(9, 11 * k), fill: C.faint, anchor: 'middle', mono: true });
+    // 指針
+    (g.needles || []).forEach(n => {
+      const a = ang(n.v), L = r * n.len, w = n.w * k + 1;
+      const [tx, ty] = pol(cx, cy, L, a), [bx, by] = pol(cx, cy, -r * 0.16, a);
+      const [l1x, l1y] = pol(cx, cy, w, a - 90), [l2x, l2y] = pol(cx, cy, w, a + 90);
+      const [t1x, t1y] = pol(bx, by, w * 1.3, a - 90), [t2x, t2y] = pol(bx, by, w * 1.3, a + 90);
+      const d = `M${tx.toFixed(2)} ${ty.toFixed(2)}L${l1x.toFixed(2)} ${l1y.toFixed(2)}L${t1x.toFixed(2)} ${t1y.toFixed(2)}L${t2x.toFixed(2)} ${t2y.toFixed(2)}L${l2x.toFixed(2)} ${l2y.toFixed(2)}Z`;
+      s += `<path d='${d}' fill='${n.c}' filter='url(#glow)' opacity='.7'/>`;
+      s += `<path d='${d}' fill='${n.c}'/>`;
+    });
+    s += `<circle cx='${cx}' cy='${cy}' r='${Math.max(6, 13 * k)}' fill='url(#hub)' stroke='#000' stroke-width='1'/>`;
+    s += `<circle cx='${cx}' cy='${cy}' r='${Math.max(2, 4 * k)}' fill='#111'/>`;
+    // 數位讀數窗
+    if (g.read) {
+      const fs = Math.max(16, 34 * k), wpx = g.readW || 150 * k, h = fs + 12 * Math.max(k, .5), y = cy + r * (g.readY || 0.42);
+      R(cx - wpx / 2, y - h / 2, wpx, h, { rx: 5 * Math.max(k, .5), fill: 'url(#lcd)', stroke: '#2a2c30' });
+      T(cx + (g.unitW || 0) * -0.5, y + fs * 0.36, g.read, { size: fs, fill: '#fff', anchor: 'middle', mono: true, weight: 600 });
+      if (g.unit) T(cx + wpx / 2 - 7 * Math.max(k, .5), y + fs * 0.36, g.unit, { size: Math.max(9, 12 * k), fill: C.dim, anchor: 'end', mono: true });
+    }
+    // 大錶的錶名放在讀數窗下方：指針不會掃到這一區
+    if (g.titleBelow) {
+      const yb = cy + r * 0.42 + (34 * k + 12 * k) / 2;
+      T(cx, yb + 22, g.title, { size: 15 * k, fill: C.lumeDim, anchor: 'middle' });
+      if (g.sub) T(cx, yb + 41, g.sub, { size: 12 * k, fill: C.dim, anchor: 'middle' });
+    }
+    // 玻璃反光
+    s += `<path d='${arc(cx, cy, r, 200, 340)}Q${cx} ${cy - r * 0.15} ${pol(cx, cy, r, 200)[0].toFixed(1)} ${pol(cx, cy, r, 200)[1].toFixed(1)}Z' fill='url(#glass)'/>`;
+  }
+
+  // 效能核心時脈
+  const histPeakP = 3.62, histPeakE = 2.74;
+  gauge({
+    cx: 232, cy: 266, r: 176, lo: 0, hi: 4.5, minor: 0.1, major: 1, mid: 0.5,
+    labels: [0, 1, 2, 3, 4], zones: [[4.0, 4.46, C.red]], redFrom: 4.0, limit: 4.46,
+    title: '效能核心時脈', titleBelow: true,
+    needles: [{ v: 1.90, c: C.orange, len: .86, w: 4.5 }],
+    marks: [{ v: 1.85, c: C.lume, op: .8 }, { v: 1.98, c: C.lume, op: .8 }, { v: 1.97, c: C.lume, op: .8 },
+            { v: 2.31, c: C.lume, op: .8 }, { v: histPeakP, c: C.orange }],
+    read: '1.90', unit: 'GHz', readW: 168, unitW: 34, sub: '上限 4.46 GHz',
+  });
+  // 節能核心時脈
+  gauge({
+    cx: 1048, cy: 266, r: 176, lo: 0, hi: 3.0, minor: 0.05, major: 0.5, mid: 0.25,
+    labels: [0, 0.5, 1, 1.5, 2, 2.5, 3], fmt: v => (v % 1 === 0 ? String(v) : v.toFixed(1)),
+    zones: [[2.6, 2.89, C.red]], redFrom: 2.6, limit: 2.89,
+    title: '節能核心時脈', titleBelow: true,
+    needles: [{ v: 2.06, c: C.orange, len: .86, w: 4.5 }],
+    marks: [2.10, 2.09, 2.07, 2.06, 2.05, 1.99].map(v => ({ v, c: C.lume, op: .8 })).concat([{ v: histPeakE, c: C.orange }]),
+    read: '2.06', unit: 'GHz', readW: 168, unitW: 34, sub: '上限 2.89 GHz',
+  });
+  // CPU 溫度：兩根指針
+  gauge({
+    cx: 640, cy: 196, r: 112, lo: 30, hi: 110, minor: 2, major: 20, mid: 10,
+    labels: [30, 50, 70, 90, 110], zones: [[30, 80, C.green], [80, 95, C.yellow], [95, 110, C.red]], redFrom: 96,
+    title: 'CPU 溫度', titleY: 0.56,
+    needles: [{ v: 54.6, c: C.lume, len: .7, w: 3 }, { v: 58.6, c: C.orange, len: .84, w: 3.6 }],
+    marks: [{ v: 62.2, c: C.orange }, { v: 59.8, c: C.lume }],
+  });
+  // 溫度錶的雙列讀數窗：橘色指針＝效能核心、白色指針＝節能核心
+  {
+    const x = 578, y = 244, w = 124;
+    R(x, y, w, 38, { rx: 5, fill: 'url(#lcd)', stroke: '#2a2c30' });
+    [[C.orange, '效能', '58.6'], [C.lume, '節能', '54.6']].forEach(([c, k2, v], i) => {
+      const yy = y + 15 + i * 16;
+      s += `<path d='M${x + 8} ${yy - 4}H${x + 18}' stroke='${c}' stroke-width='2.6' stroke-linecap='round'/>`;
+      T(x + 24, yy, k2, { size: 10.5, fill: C.dim });
+      T(x + w - 8, yy, `${v} °C`, { size: 13, fill: '#fff', mono: true, anchor: 'end', weight: 600 });
+    });
+    T(640, 297, '最高 62.2／59.8 °C', { size: 10, fill: C.dim, anchor: 'middle' });
+  }
+  // CPU 功耗
+  gauge({
+    cx: 548, cy: 392, r: 68, lo: 0, hi: 15, minor: 0.5, major: 5, mid: 1,
+    labels: [0, 5, 10, 15], zones: [[0, 12.6, C.green]], limit: 12.6, limitC: C.yellow,
+    title: 'CPU 功耗', titleY: 0.2, needles: [{ v: 2.2, c: C.orange, len: .82, w: 4 }],
+    read: '2.2', unit: 'W', readW: 70, unitW: 12, readY: 0.64,
+  });
+  // 風扇
+  gauge({
+    cx: 732, cy: 392, r: 68, lo: 0, hi: 5, minor: 0.25, major: 1,
+    labels: [0, 1, 2, 3, 4, 5], zones: [[1, 4.9, C.green]], limit: 4.9,
+    title: '風扇', titleY: 0.5, unitTop: '×1000 rpm', needles: [{ v: 1.0, c: C.orange, len: .82, w: 4 }],
+    read: '1000', unit: 'rpm', readW: 84, unitW: 22, readY: 0.64,
+  });
+  // 大錶旁的小註：三角是什麼
+  T(232, 470, '白色三角＝各核時脈　橘色三角＝60 秒內最高', { size: 10.5, fill: C.dim, anchor: 'middle' });
+  T(1048, 470, '整機功耗 6.6 W（CPU 全速時約 18.4 W）', { size: 10.5, fill: C.dim, anchor: 'middle' });
+
+  // ---- 下半：各核心即時曲線，一核一軌，效能核心與節能核心各一欄 ----
+  R(14, 488, 1252, 258, { rx: 18, fill: '#0b0c0e', stroke: '#222428' });
+  const LY = 520, LH = 36;
+  const COLS = [
+    { key: 'P', title: '效能核心', LX: 30, TX: 148, TW: 296, col: C.orange, fill: 'laneP', hi: C.orangeL },
+    { key: 'E', title: '節能核心', LX: 466, TX: 584, TW: 336, col: C.lume, fill: 'laneE', hi: C.lume },
+  ];
+  const CORES = [
+    ['P0', 9, 1.85, 41, 6, 3, 30], ['P1', 3, 1.98, 42, 3, 2, 22], ['P2', 1, 1.97, 43, 2, 1.5, 18], ['P3', 1, 2.31, 44, 2, 1.5, 26],
+    ['E0', 52, 2.10, 51, 46, 9, 30], ['E1', 39, 2.09, 52, 36, 8, 30], ['E2', 30, 2.07, 53, 27, 7, 28],
+    ['E3', 20, 2.06, 54, 19, 6, 26], ['E4', 13, 2.05, 55, 12, 4, 24], ['E5', 8, 1.99, 56, 7, 3, 20],
+  ];
+  COLS.forEach(cc => {
+    const list = CORES.filter(c => c[0][0] === cc.key);
+    T(cc.LX, 508, cc.title, { size: 13, weight: 600, fill: cc.hi });
+    T(cc.LX + 58, 508, `${list[0][0]}–${list[list.length - 1][0]}`, { size: 11, fill: C.dim, mono: true });
+    T(cc.TX, 508, '60 秒前', { size: 10.5, fill: C.dim });
+    T(cc.TX + cc.TW, 508, '現在', { size: 10.5, fill: C.dim, anchor: 'end' });
+    for (let i = 1; i < 6; i++)
+      s += `<path d='M${cc.TX + cc.TW * i / 6} ${LY}V${LY + list.length * LH}' stroke='#fff' stroke-opacity='.045'/>`;
+    list.forEach(([n, u, g, seed, mean, vol, amp], i) => {
+      const y = LY + i * LH;
+      if (i % 2 === 0) R(cc.TX, y, cc.TW, LH - 1, { fill: '#fff', op: .02 });
+      s += `<path d='M${cc.TX} ${y + LH - .5}H${cc.TX + cc.TW}' stroke='#fff' stroke-opacity='.07'/>`;
+      // 左側讀數
+      R(cc.LX, y + 5, 3, LH - 10, { rx: 1, fill: cc.col, op: .85 });
+      T(cc.LX + 12, y + 16, n, { size: 13, weight: 600, fill: '#fff', mono: true });
+      T(cc.LX + 104, y + 16, `${u}%`, { size: 13, fill: cc.hi, mono: true, anchor: 'end', weight: 600 });
+      T(cc.LX + 12, y + 30, `${g.toFixed(2)} GHz`, { size: 10.5, fill: C.dim, mono: true });
+      // 曲線：最新在右，右端亮點＝目前值
+      const hist = series(seed, { mean, end: u, vol, amp });
+      const top = y + 3, h = LH - 5;
+      const d = pathOf(hist, cc.TX, top, cc.TW, h, 0, 100);
+      s += `<path d='${d}L${cc.TX + cc.TW} ${top + h}L${cc.TX} ${top + h}Z' fill='url(#${cc.fill})'/>`;
+      s += `<path d='${d}' fill='none' stroke='${cc.col}' stroke-width='1.2' stroke-linejoin='round' opacity='.95'/>`;
+      const ex = cc.TX + cc.TW, ey = top + h * (1 - u / 100);
+      s += `<circle cx='${ex}' cy='${ey.toFixed(1)}' r='4' fill='${cc.col}' filter='url(#glow)'/><circle cx='${ex}' cy='${ey.toFixed(1)}' r='2' fill='#fff'/>`;
+    });
+  });
+  // 效能核心欄下方的圖說
+  T(30, 692, '每一軌的高度＝該核使用率 0–100%', { size: 11, fill: C.dim });
+  T(30, 710, '曲線右端的亮點＝目前值，往左是最近 60 秒', { size: 11, fill: C.dim });
+  T(30, 728, '數字：核心名稱、使用率、時脈', { size: 11, fill: C.dim });
+
+  // ---- 右下：系統讀數窗 ----
+  {
+    const X = 946, W = 304;
+    s += `<path d='M${X - 12} 500V734' stroke='#222428'/>`;
+    // 整體使用率
+    T(X, 512, '整體使用率', { size: 11, fill: C.dim });
+    R(X, 520, 132, 58, { rx: 6, fill: 'url(#lcd)', stroke: '#2a2c30' });
+    T(X + 100, 562, '18', { size: 38, weight: 600, fill: '#fff', mono: true, anchor: 'end' });
+    T(X + 104, 562, '%', { size: 16, fill: C.dim, mono: true });
+    // 處理程序、執行緒
+    T(X + 148, 512, '處理程序與執行緒', { size: 11, fill: C.dim });
+    R(X + 148, 520, W - 148, 26, { rx: 4, fill: 'url(#lcd)', stroke: '#2a2c30' });
+    T(X + 156, 537, '處理程序', { size: 11, fill: C.dim });
+    T(X + W - 8, 538, '1041', { size: 14, fill: C.lume, mono: true, anchor: 'end' });
+    R(X + 148, 552, W - 148, 26, { rx: 4, fill: 'url(#lcd)', stroke: '#2a2c30' });
+    T(X + 156, 569, '執行緒', { size: 11, fill: C.dim });
+    T(X + W - 8, 570, '5301', { size: 14, fill: C.lume, mono: true, anchor: 'end' });
+    // 平均負載
+    T(X, 604, '平均負載（1／5／15 分）', { size: 11, fill: C.dim });
+    [2.97, 2.87, 2.59].forEach((v, i) => {
+      const bx = X + i * 104;
+      R(bx, 612, 96, 30, { rx: 4, fill: 'url(#lcd)', stroke: '#2a2c30' });
+      T(bx + 48, 633, v.toFixed(2), { size: 16, fill: '#fff', mono: true, anchor: 'middle' });
+    });
+    // 運作時間：里程表滾輪
+    T(X, 666, '運作時間', { size: 11, fill: C.dim });
+    const odo = [['0', '3', '天'], ['2', '1', '時'], ['3', '4', '分']];
+    let ox = X;
+    odo.forEach(([a, b, unit]) => {
+      [a, b].forEach(dg => {
+        R(ox, 674, 26, 36, { rx: 3, fill: '#efe8d2' });
+        R(ox, 674, 26, 10, { rx: 3, fill: '#000', op: .18 });
+        R(ox, 700, 26, 10, { rx: 3, fill: '#000', op: .18 });
+        T(ox + 13, 700, dg, { size: 21, fill: '#111', mono: true, anchor: 'middle', weight: 600 });
+        ox += 28;
+      });
+      T(ox + 4, 698, unit, { size: 12, fill: C.dim });
+      ox += 26;
+    });
+    T(X, 734, 'CPU 功耗全速約 12.6 W（功耗錶的黃線）', { size: 10.5, fill: C.dim });
+  }
+
+  // ---- 最底列：設定按鍵 ----
+  function keys(x, label, opts, on, unit) {
+    T(x, 778, label, { size: 12, fill: C.dim });
+    let bx = x + 62;
+    opts.forEach(v => {
+      const sel = v === on;
+      R(bx, 760, 34, 26, { rx: 5, fill: sel ? 'url(#keyOn)' : 'url(#key)', stroke: '#000' });
+      s += `<path d='M${bx + 3} 760.8H${bx + 31}' stroke='#fff' stroke-opacity='.09'/>`;
+      if (sel) { R(bx + 9, 763, 16, 2.5, { rx: 1, fill: C.orange, filter: 'glow' }); R(bx + 9, 763, 16, 2.5, { rx: 1, fill: C.orangeL }); }
+      T(bx + 17, 779, String(v), { size: 12, fill: sel ? '#fff' : '#9a9ca2', anchor: 'middle', mono: true, weight: sel ? 700 : 400 });
+      bx += 38;
+    });
+    T(bx + 4, 778, unit, { size: 11.5, fill: C.faint });
+  }
+  keys(30, '更新頻率', [30, 20, 10, 5, 2, 1], 2, '次/秒');
+  keys(400, '曲線速度', [30, 20, 10, 5, 4, 2, 1], 10, '倍');
+  // 警示燈：系統熱狀態
+  R(1060, 760, 190, 26, { rx: 5, fill: '#0a0b0c', stroke: '#26282c' });
+  s += `<circle cx='1076' cy='773' r='5' fill='${C.green}' filter='url(#glow)'/><circle cx='1076' cy='773' r='3.2' fill='#9cf0b8'/>`;
+  T(1088, 778, '系統熱狀態　正常', { size: 12, fill: C.text });
+
+  document.getElementById('v').innerHTML = s;
+})();
+</script>
+</body>
+</html>
+<!--
+==== AI-NOTES ====
+AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+2026-12-10 紅區一律畫在刻度範圍內、上限紅線就是簡報給的上限（4.46、2.89 GHz、風扇 4900 rpm；功耗錶是 12.6 W 全速黃線）；
+  刻度頂端只比上限多一點，不要把紅區畫到指針到不了的地方。
+2026-12-10 溫度錶的綠黃紅門檻（80、95 °C）只是刻度設計，簡報沒給降頻溫度，畫面上不要印成具體宣稱。
+2026-12-10 「60 秒內最高」的橘色三角（3.62、2.74 GHz）是設計稿假值，實作時要由歷史資料算出。
+2026-12-10 大錶錶名放在讀數窗下方、錶面數字依字寬往內退：先前錶名被指針穿過、「0.5」「2.5」壓到長刻度。
+2026-12-10 錶面數字用極座標擺正的文字，不用 textPath；Skia 實作也照這樣最簡單。
+2026-12-10 截圖驗證：Chrome 無頭模式 --window-size=1280,800，輸出 mockups/shots/04-cockpit.png。
+==== END AI-NOTES ====
+-->

@@ -1,0 +1,8 @@
+[package]
+name = "osview-mac-probe"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+core-foundation.workspace = true
+core-foundation-sys.workspace = true

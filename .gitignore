@@ -1,19 +1,19 @@
-# C# 版建置輸出
-csharp/**/bin/
-csharp/**/obj/
+# 建置輸出
+windows/target/
+macos/target/
 
-# Rust 版建置輸出
-rust/target/
+# 本機狀態與私人產物（不進 repo）
+.claude/
+.local/
+.DS_Store
 
 # IDE
 .vs/
+.vscode/
 *.user
 *.suo
 
-# Claude Code 本機狀態
-.claude/
-
-# 診斷產物（放在 repo 根目錄）：--dump 的截圖、--probe 的硬體傾印（含本機 IP 等資訊）、錯誤紀錄
-/dump*/
-/probe*.txt
+# 診斷產物：--dump 的截圖、--probe 的硬體傾印（含本機 IP 等資訊）、錯誤紀錄
+dump*/
+probe*.txt
 osview-error.txt
