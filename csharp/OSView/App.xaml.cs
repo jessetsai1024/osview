@@ -12,10 +12,20 @@ namespace OSView;
 public partial class App : Application
 {
     /// <summary>
-    /// 【行為】解析命令列；診斷模式跑完即關閉程式（結束碼 0，失敗時 1，錯誤訊息寫到 osview-error.txt），否則顯示主視窗。
+    /// 【行為】先把行程優先權設為「高於標準」（AboveNormal），CPU 滿載時畫面與取樣才不會被一般程式擠到 lag；
+    ///   設定失敗時維持原優先權繼續執行。接著解析命令列；診斷模式跑完即關閉程式
+    ///   （結束碼 0，失敗時 1，錯誤訊息寫到 osview-error.txt），否則顯示主視窗。
     /// </summary>
     protected override void OnStartup(StartupEventArgs e)
     {
+        try
+        {
+            System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal;
+        }
+        catch
+        {
+            // 調不了優先權（例如被群組原則限制）也照常執行
+        }
         base.OnStartup(e);
         string[] args = e.Args;
         string mode = args.Length > 0 ? args[0] : "";
