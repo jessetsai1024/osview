@@ -1,0 +1,20 @@
+﻿[workspace]
+resolver = "3"
+members = ["core", "render", "app"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.dependencies]
+osview-core = { path = "core" }
+osview-render = { path = "render" }
+# skia-safe 0.158 內部用 windows 0.62 的 D3D12 型別，這裡要用同一版，型別才能互通
+skia-safe = "0.158.0"
+windows = "0.62.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
