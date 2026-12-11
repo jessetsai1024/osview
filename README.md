@@ -16,9 +16,13 @@
 
 **Windows 版**（Intel 處理器、NVIDIA 顯示卡）：
 
-| CPU | GPU |
+| CPU | 記憶體 | 磁碟 |
+|---|---|---|
+| ![Windows CPU 頁](docs/screenshots/windows-cpu.png) | ![Windows 記憶體頁](docs/screenshots/windows-memory.png) | ![Windows 磁碟頁](docs/screenshots/windows-disk.png) |
+
+| NPU | GPU |
 |---|---|
-| ![Windows CPU 頁](docs/screenshots/windows-cpu.png) | ![Windows GPU 頁](docs/screenshots/windows-gpu.png) |
+| ![Windows NPU 頁](docs/screenshots/windows-npu.png) | ![Windows GPU 頁](docs/screenshots/windows-gpu.png) |
 
 ## 資料夾
 

@@ -71,6 +71,8 @@ pub fn run(sampler: Arc<Sampler>, settings: Settings) -> Result<(), String> {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: load_icon(instance.into(), GetSystemMetrics(SM_CXICON)),
+            hIconSm: load_icon(instance.into(), GetSystemMetrics(SM_CXSMICON)),
             lpszClassName: class,
             ..Default::default()
         };
@@ -135,6 +137,12 @@ pub fn run(sampler: Arc<Sampler>, settings: Settings) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// 讀 exe 裡的圖示資源（osview.rc 的 1 號）並挑最接近 size 像素的那張；沒有資源時回傳空的，視窗改用系統預設圖示
+fn load_icon(instance: windows::Win32::Foundation::HINSTANCE, size: i32) -> HICON {
+    let name = windows::core::PCWSTR(1 as _);
+    unsafe { LoadImageW(Some(instance), name, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) }.map(|h| HICON(h.0)).unwrap_or_default()
 }
 
 fn client_size(hwnd: HWND) -> (u32, u32) {

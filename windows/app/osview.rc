@@ -1,0 +1,2 @@
+// 應用程式圖示：檔案總管、工作列、Alt+Tab 用；圖示檔由 render/examples/make_icon.rs 產生
+1 ICON "assets/OSView.ico"

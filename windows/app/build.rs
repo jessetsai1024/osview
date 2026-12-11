@@ -10,7 +10,11 @@ fn main() {
         let level = if release { ExecutionLevel::RequireAdministrator } else { ExecutionLevel::AsInvoker };
         let manifest = new_manifest("OSView.Rust").dpi_awareness(DpiAwareness::PerMonitorV2).requested_execution_level(level);
         embed_manifest(manifest).expect("無法嵌入 manifest");
+        // 應用程式圖示；找不到資源編譯器（rc.exe）時照常建置，只是沒有圖示
+        embed_resource::compile("osview.rc", embed_resource::NONE).manifest_optional().expect("無法嵌入圖示");
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=osview.rc");
+    println!("cargo:rerun-if-changed=assets/OSView.ico");
     println!("cargo:rerun-if-env-changed=OSVIEW_AS_INVOKER");
 }
