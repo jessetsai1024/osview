@@ -1,5 +1,5 @@
 //! 主視窗：Win32 無框視窗（自繪標題列）＋獨立的繪圖執行緒。對應 C# 版 MainWindow.xaml(.cs)。
-//! 視窗執行緒只處理訊息、把滑鼠鍵盤事件丟進共用狀態；繪圖執行緒以 60 fps 讀共用狀態、畫圖、送出畫面，
+//! 視窗執行緒只處理訊息、把滑鼠鍵盤事件丟進共用狀態；繪圖執行緒依設定的畫面更新率（預設 30 fps）讀共用狀態、畫圖、送出畫面，
 //! 所以拖曳或縮放視窗（Windows 的強制回圈）時曲線照樣在動。
 
 use std::sync::mpsc;
@@ -26,8 +26,7 @@ use crate::gpu::Gpu;
 use crate::settings::Settings;
 use crate::titlebar::{self, Layout, Target};
 
-const TARGET_FPS: f64 = 60.0;
-const MIN_W: f32 = 1240.0;
+const MIN_W: f32 = 1360.0;
 const MIN_H: f32 = 760.0;
 const RESIZE_BORDER: f32 = 6.0;
 const TOOLTIP_DELAY: Duration = Duration::from_millis(600);
@@ -85,13 +84,13 @@ pub fn run(sampler: Arc<Sampler>, settings: Settings) -> Result<(), String> {
 
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0), class, w!("OSView 系統監看"), WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT, CW_USEDEFAULT, 1280, 840, None, None, Some(instance.into()), None,
+            CW_USEDEFAULT, CW_USEDEFAULT, 1360, 840, None, None, Some(instance.into()), None,
         ).map_err(|e| format!("CreateWindowExW：{e}"))?;
 
-        // 依視窗所在螢幕的 DPI 換算 1280 × 840 DIP，置中在工作區
+        // 依視窗所在螢幕的 DPI 換算 1360 × 840 DIP，置中在工作區
         let dpi = GetDpiForWindow(hwnd).max(96);
         let scale = dpi as f32 / 96.0;
-        let (w, h) = ((1280.0 * scale) as i32, (840.0 * scale) as i32);
+        let (w, h) = ((1360.0 * scale) as i32, (840.0 * scale) as i32);
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
         let wa = mi.rcWork;
@@ -302,11 +301,11 @@ fn render_loop(hwnd: HWND, app: &App, mut gpu: Gpu, sampler: Arc<Sampler>, mut s
     };
     let mut pressed: Option<Target> = None;
     let mut hover_since: Option<(Target, Instant)> = None;
-    let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
     let mut next = Instant::now();
 
     loop {
-        // 依排程節流到 60 fps（高更新率螢幕上也是平均 60），再由 Present(1) 對齊垂直同步
+        // 依排程節流到設定的畫面更新率（高更新率螢幕上也是平均這個數），再由 Present(1) 對齊垂直同步
+        let period = Duration::from_secs_f64(1.0 / settings.frames_per_second.max(1) as f64);
         let now = Instant::now();
         if next > now + Duration::from_millis(2) { thread::sleep(next - now - Duration::from_millis(1)); }
         next = if Instant::now().saturating_duration_since(next) > period { Instant::now() + period } else { next + period };
@@ -352,7 +351,7 @@ fn render_loop(hwnd: HWND, app: &App, mut gpu: Gpu, sampler: Arc<Sampler>, mut s
         canvas.save();
         canvas.scale((scale, scale));
         titlebar::draw(canvas, &layout, &titlebar::State {
-            rate: sampler.samples_per_second(), speed: dash.speed, hover, maximized, temp_hint: hint,
+            rate: sampler.samples_per_second(), speed: dash.speed, fps: settings.frames_per_second, hover, maximized, temp_hint: hint,
         });
         canvas.save();
         canvas.translate((0.0, titlebar::HEIGHT));
@@ -378,6 +377,10 @@ fn activate(t: Target, hwnd: HWND, maximized: bool, sampler: &Sampler, dash: &mu
             settings.curve_speed = v;
             settings.save();
         }
+        Target::Fps(f) => {
+            settings.frames_per_second = f;
+            settings.save();
+        }
         Target::Minimize => post(hwnd, WM_SYSCOMMAND, SC_MINIMIZE as usize),
         Target::Maximize => post(hwnd, WM_SYSCOMMAND, if maximized { SC_RESTORE } else { SC_MAXIMIZE } as usize),
         Target::Close => post(hwnd, WM_CLOSE, 0),
@@ -392,4 +395,6 @@ fn activate(t: Target, hwnd: HWND, maximized: bool, sampler: &Sampler, dash: &mu
 // 2026-12-10 WM_CLOSE 要先等繪圖執行緒結束（它持有交換鏈）再 DestroyWindow；等待上限 2 秒。
 // 2026-12-10 沒做 Windows 11 最大化鈕的「貼齊版面」浮出選單：那需要在 WM_NCHITTEST 回 HTMAXBUTTON 並自己處理非工作區點擊。
 // 2026-12-10 windows 0.62 的 WindowsAndMessaging 沒有 WM_MOUSELEAVE 常數，自己定義 0x02A3。
+// 2026-12-11 MIN_W 與預設寬度 1360 是為了標題列排得下：溫度提示（最長約到 x=361 DIP）＋三排選鈕＋視窗鈕。
+//   原本 1240／1280 時加了「畫面更新」選鈕後會和溫度提示重疊。標題列再加東西要重算這個寬度。
 // #endregion

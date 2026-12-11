@@ -1,4 +1,4 @@
-//! 自繪標題列：圖示、標題、溫度提示、「更新頻率」「曲線速度」兩排選鈕、最小化／最大化／關閉鈕、提示框。
+//! 自繪標題列：圖示、標題、溫度提示、「畫面更新」「更新頻率」「曲線速度」三排選鈕、最小化／最大化／關閉鈕、提示框。
 //! 對應 C# 版 MainWindow.xaml 的標題列（WPF WindowChrome）；外觀照抄它的尺寸與配色。
 
 use osview_core::{ALLOWED_RATES, ALLOWED_SPEEDS};
@@ -19,6 +19,8 @@ pub enum Target {
     Rate(u32),
     /// 「曲線速度」的某一顆選鈕（倍數）。
     Speed(u32),
+    /// 「畫面更新」的某一顆選鈕（每秒格數）。
+    Fps(u32),
     /// 最小化鈕。
     Minimize,
     /// 最大化／還原鈕。
@@ -33,6 +35,7 @@ impl Target {
         match self {
             Target::Rate(r) => format!("每秒取樣 {r} 次"),
             Target::Speed(v) => format!("曲線涵蓋過去 {}", osview_render::format::window(osview_core::window_seconds_for(v))),
+            Target::Fps(f) => format!("畫面每秒重畫 {f} 次"),
             Target::Minimize => "最小化".into(),
             Target::Maximize => if maximized { "還原".into() } else { "最大化".into() },
             Target::Close => "關閉".into(),
@@ -48,14 +51,17 @@ pub struct Layout {
     pub targets: Vec<(Rect, Target)>,
     rate_group: Rect,
     speed_group: Rect,
+    fps_group: Rect,
     rate_label_x: f32,
     rate_unit_x: f32,
     speed_label_x: f32,
     speed_unit_x: f32,
+    fps_label_x: f32,
+    fps_unit_x: f32,
 }
 
 impl Layout {
-    /// 【行為】依視窗寬度（DIP）排版；右邊依序是關閉、最大化、最小化鈕，再往左是「曲線速度」與「更新頻率」兩組選鈕。
+    /// 【行為】依視窗寬度（DIP）排版；右邊依序是關閉、最大化、最小化鈕，再往左依序是「曲線速度」「更新頻率」「畫面更新」三組選鈕。
     pub fn new(width: f32) -> Layout {
         let mut l = Layout { width, ..Default::default() };
         let mut x = width;
@@ -73,6 +79,11 @@ impl Layout {
         l.rate_group = g;
         l.rate_label_x = lx;
         l.rate_unit_x = ux;
+        x = lx - 18.0;
+        let (g, lx, ux) = group(&mut l.targets, x, "畫面更新", "格/秒", &crate::settings::ALLOWED_FPS.map(Target::Fps));
+        l.fps_group = g;
+        l.fps_label_x = lx;
+        l.fps_unit_x = ux;
         l
     }
 
@@ -101,7 +112,7 @@ fn group(targets: &mut Vec<(Rect, Target)>, right: f32, label: &str, unit: &str,
 }
 
 fn chip_text(t: Target) -> String {
-    match t { Target::Rate(v) | Target::Speed(v) => v.to_string(), _ => String::new() }
+    match t { Target::Rate(v) | Target::Speed(v) | Target::Fps(v) => v.to_string(), _ => String::new() }
 }
 
 fn chip_width(text: &str) -> f32 { (gfx::measure(text, CHIP_FONT, Face::Ui) + 16.0).max(26.0) }
@@ -110,6 +121,8 @@ fn chip_width(text: &str) -> f32 { (gfx::measure(text, CHIP_FONT, Face::Ui) + 16
 pub struct State<'a> {
     pub rate: u32,
     pub speed: u32,
+    /// 目前的畫面更新率（每秒格數）。
+    pub fps: u32,
     pub hover: Option<Target>,
     pub maximized: bool,
     /// 溫度提示（橘字）；None 不顯示。
@@ -147,6 +160,7 @@ pub fn draw(c: &Canvas, layout: &Layout, st: &State) {
     for (label, unit, group, lx, ux) in [
         ("更新頻率", "次/秒", layout.rate_group, layout.rate_label_x, layout.rate_unit_x),
         ("曲線速度", "倍", layout.speed_group, layout.speed_label_x, layout.speed_unit_x),
+        ("畫面更新", "格/秒", layout.fps_group, layout.fps_label_x, layout.fps_unit_x),
     ] {
         gfx::text(c, label, lx, centered(CHIP_FONT), CHIP_FONT, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
         gfx::text(c, unit, ux, centered(CHIP_FONT), CHIP_FONT, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
@@ -156,8 +170,12 @@ pub fn draw(c: &Canvas, layout: &Layout, st: &State) {
     for (r, t) in &layout.targets {
         let hovered = st.hover == Some(*t);
         match t {
-            Target::Rate(v) | Target::Speed(v) => {
-                let checked = matches!(t, Target::Rate(_)) && *v == st.rate || matches!(t, Target::Speed(_)) && *v == st.speed;
+            Target::Rate(v) | Target::Speed(v) | Target::Fps(v) => {
+                let checked = match t {
+                    Target::Rate(_) => *v == st.rate,
+                    Target::Speed(_) => *v == st.speed,
+                    _ => *v == st.fps,
+                };
                 let (fill, fg) = if checked {
                     (Some(with_alpha(theme::P_CORE, 0x33 as f32 / 255.0)), theme::P_CORE)
                 } else if hovered {
