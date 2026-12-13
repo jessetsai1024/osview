@@ -6,6 +6,7 @@ macos/target/
 .claude/
 .local/
 .DS_Store
+handoff.md
 
 # IDE
 .vs/
