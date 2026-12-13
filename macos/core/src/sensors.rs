@@ -9,6 +9,7 @@ use objc2_foundation::NSProcessInfo;
 use crate::battery::BatteryReader;
 use crate::bluetooth::{self, BLUETOOTH_INTERVAL};
 use crate::displays;
+use crate::sleep;
 use crate::smart::{self, SMART_INTERVAL};
 use crate::wifi;
 use crate::ioreport::Reporter;
@@ -19,7 +20,7 @@ use crate::smc::{Key, Smc};
 use crate::sys;
 use osview_model::{
     AppsSample, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, DisplayInfo, MediaSample, PortInfo, SmartInfo, TempPair,
-    ThermalState, WifiInfo,
+    SleepBlocker, ThermalState, WifiInfo,
 };
 
 /// 【職責】感測器執行緒某一次讀到的所有慢速資料；讀不到的是 None。
@@ -75,6 +76,8 @@ pub(crate) struct SensorReadings {
     pub smart: Option<SmartInfo>,
     /// Wi-Fi 連線狀態；沒連時 None。
     pub wifi: Option<WifiInfo>,
+    /// 正在阻止睡眠的 App。
+    pub sleep_blockers: Vec<SleepBlocker>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -195,6 +198,7 @@ impl SensorHub {
                 g.1.clone()
             },
             wifi: wifi::read_wifi(),
+            sleep_blockers: sleep::read_sleep_blockers(),
         };
         // 電池的 USB-C 供電清單補上插著的裝置名稱（PortIndex 對上 Port-USB-C@N）
         if let Some(b) = &mut r.battery {

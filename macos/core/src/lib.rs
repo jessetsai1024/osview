@@ -15,6 +15,7 @@ mod ports;
 mod procs;
 mod sampler;
 mod sensors;
+mod sleep;
 mod smart;
 mod smc;
 mod static_info;

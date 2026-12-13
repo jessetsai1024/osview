@@ -83,6 +83,10 @@ fn main() {
     h.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 18.0, 3.0, 10.0));
     h.insert(keys::APPS_ENERGY.into(), series(&mut rng, n, 0.9, 0.2, 2.0));
     h.insert(keys::PORTS_OUT.into(), series(&mut rng, n, 6.5, 0.3, 1.0));
+    h.insert(keys::MEMORY_COMPRESS.into(), series(&mut rng, n, 3.2e6, 1.5e6, 2.0e7));
+    h.insert(keys::MEMORY_DECOMPRESS.into(), series(&mut rng, n, 1.1e6, 0.8e6, 8.0e6));
+    h.insert(keys::MEMORY_SWAPOUT.into(), Arc::from(vec![0.0f32; n]));
+    h.insert(keys::MEMORY_SWAPIN.into(), Arc::from(vec![0.0f32; n]));
     h.insert(keys::MEDIA_DECODE.into(), series(&mut rng, n, 46.0, 6.0, 10.0));
     h.insert(keys::MEDIA_SCALER.into(), series(&mut rng, n, 47.0, 6.0, 10.0));
     h.insert(keys::MEDIA_ENCODE.into(), Arc::from(vec![0.0f32; n]));
@@ -106,6 +110,7 @@ fn main() {
         memory: MemorySample {
             total: 24 * gb, app: (9.7 * gb as f64) as u64, wired: (3.7 * gb as f64) as u64, compressed: (4.7 * gb as f64) as u64,
             cached_files: (4.9 * gb as f64) as u64, free: gb, swap_used: 0, swap_total: 0, pressure: MemoryPressure::Normal,
+            compress_bps: 3.2e6, decompress_bps: 1.1e6, swapout_bps: 0.0, swapin_bps: 0.0,
         },
         disks: vec![DiskSample {
             index: 0, model: "APPLE SSD AP0512Z".into(), active: 3.0, avg_response_ms: 0.4, read_bps: 1.2e6, write_bps: 3.4e5,
@@ -138,6 +143,7 @@ fn main() {
                 PortPower { index: 2, watts: 1.87, volts: 5.0, amps: 0.364, limit_w: Some(15.0), devices: vec!["iPhone".into()] },
             ],
         }),
+        sleep_blockers: vec![SleepBlocker { app: "Music".into(), pid: 812, kind: "阻止系統睡眠".into(), reason: "Playing audio".into(), seconds: Some(1520.0) }],
         apps: Some(AppsSample {
             apps: vec![
                 AppUsage { name: "Visual Studio Code".into(), processes: 14, cpu_known: true, cpu_percent: 23.4, gpu_percent: 6.2, energy_w: 0.62, memory: 1_900_000_000, disk_read_bps: 0.0, disk_write_bps: 41_000.0 },

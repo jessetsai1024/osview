@@ -277,7 +277,11 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         let peak = h.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
         let sub = a.apps.first().map_or(String::new(), |t| format!("{}　{}", t.name, pages::apps::energy_text(t.energy_w)));
         list.push(SideItem { page: PageRef::new(PageKind::Apps, ""), name: "App 排行".into(), sub,
-            value: format!("CPU 能耗合計 {}", pages::apps::energy_text(a.energy_total_w)),
+            // 有 App 在擋睡眠時第三行改成提醒
+            value: match s.sleep_blockers.first() {
+                Some(b) => format!("{} 在阻止睡眠", b.app),
+                None => format!("CPU 能耗合計 {}", pages::apps::energy_text(a.energy_total_w)),
+            },
             color: pages::apps::COLOR, history: h, max: format::nice_max(peak as f64 * 1.1, 1.0) as f32 });
     }
     list.extend([

@@ -52,6 +52,10 @@ impl DisplaySmoother {
         m.cached_files = self.l("mem.cached", m.cached_files);
         m.free = self.l("mem.free", m.free);
         m.swap_used = self.l("mem.swap", m.swap_used);
+        m.compress_bps = self.d("mem.compress", m.compress_bps);
+        m.decompress_bps = self.d("mem.decompress", m.decompress_bps);
+        m.swapin_bps = self.d("mem.swapin", m.swapin_bps);
+        m.swapout_bps = self.d("mem.swapout", m.swapout_bps);
 
         for d in &mut out.disks {
             d.active = self.f(&format!("disk.{}.active", d.index), d.active);

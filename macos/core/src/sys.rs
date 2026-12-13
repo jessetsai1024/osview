@@ -99,6 +99,14 @@ pub(crate) struct VmPages {
     pub purgeable: u64,
     /// 壓縮器佔用的實體頁。
     pub compressor: u64,
+    /// 開機以來累計：壓縮的頁數。
+    pub compressions: u64,
+    /// 累計：解壓縮的頁數。
+    pub decompressions: u64,
+    /// 累計：從置換空間讀回的頁數。
+    pub swapins: u64,
+    /// 累計：寫到置換空間的頁數。
+    pub swapouts: u64,
 }
 
 /// 【行為】讀 host_statistics64(HOST_VM_INFO64)；失敗回 None。
@@ -117,6 +125,10 @@ pub(crate) fn vm_pages() -> Option<VmPages> {
         external: v.external_page_count as u64,
         purgeable: v.purgeable_count as u64,
         compressor: v.compressor_page_count as u64,
+        compressions: v.compressions,
+        decompressions: v.decompressions,
+        swapins: v.swapins,
+        swapouts: v.swapouts,
     })
 }
 

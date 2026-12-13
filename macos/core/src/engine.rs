@@ -118,6 +118,8 @@ pub(crate) struct Engine {
     reporter: Option<Reporter>,
     last_io: Option<(Reading, Instant)>,
     prev_ticks: Vec<[u64; 4]>,
+    /// 上次讀到的記憶體累計計數（壓縮、解壓縮、swap in、swap out）與時刻，算速率用。
+    prev_vm: Option<([u64; 4], Instant)>,
     last_per_core: Vec<f32>,
     last_total: f32,
     disks: DiskTracker,
@@ -142,6 +144,7 @@ impl Engine {
             reporter: Reporter::new(tables),
             last_io: None,
             prev_ticks: Vec::new(),
+            prev_vm: None,
             last_per_core: vec![0.0; n],
             last_total: 0.0,
             disks: DiskTracker::new(),
@@ -193,7 +196,7 @@ impl Engine {
         let si = self.static_info.clone();
         let io = self.read_ioreport();
         let cpu = self.sample_cpu(&si, io.as_ref(), sensors);
-        let memory = sample_memory(si.memory_total, &mut self.rec);
+        let memory = sample_memory(si.memory_total, &mut self.rec, &mut self.prev_vm);
         let mut disks = self.disks.sample(sensors.and_then(|s| s.ssd_temp));
         if let Some(d) = disks.iter_mut().find(|d| d.internal) {
             d.smart = sensors.and_then(|s| s.smart.clone());
@@ -285,6 +288,7 @@ impl Engine {
             battery,
             bandwidth,
             apps,
+            sleep_blockers: sensors.map(|s| s.sleep_blockers.clone()).unwrap_or_default(),
             ports,
             bluetooth: sensors.and_then(|s| s.bluetooth.clone()),
             media,
@@ -416,9 +420,20 @@ impl Engine {
 
 /// 記憶體：活動監視器的分類。app = 匿名頁 − 可清除、wired、壓縮器、快取檔案 = 檔案頁 + 可清除、
 /// free = 空閒頁 − 預讀頁（預讀頁已算在檔案頁裡，同 vm_stat 的 Pages free）。
-fn sample_memory(total: u64, rec: &mut Recorder) -> MemorySample {
+fn sample_memory(total: u64, rec: &mut Recorder, prev_vm: &mut Option<([u64; 4], Instant)>) -> MemorySample {
     let page = sys::page_size();
     let v = sys::vm_pages().unwrap_or_default();
+    // 累計計數換成速率（位元組/秒）；第一次沒有基準時是 0
+    let now = Instant::now();
+    let counts = [v.compressions, v.decompressions, v.swapins, v.swapouts];
+    let rates = match prev_vm.replace((counts, now)) {
+        Some((p, t)) if now > t => {
+            let secs = now.duration_since(t).as_secs_f64();
+            let r = |i: usize| counts[i].saturating_sub(p[i]) as f64 * page as f64 / secs;
+            [r(0), r(1), r(2), r(3)]
+        }
+        _ => [0.0; 4],
+    };
     let (swap_used, swap_total) = sys::swap_usage();
     let pressure = match sys::pressure_level() {
         4 => MemoryPressure::Critical,
@@ -435,9 +450,17 @@ fn sample_memory(total: u64, rec: &mut Recorder) -> MemorySample {
         swap_used,
         swap_total,
         pressure,
+        compress_bps: rates[0],
+        decompress_bps: rates[1],
+        swapin_bps: rates[2],
+        swapout_bps: rates[3],
     };
     rec.push_str(keys::MEMORY_PERCENT, m.percent());
     rec.push_str(keys::MEMORY_PRESSURE, m.pressure_percent());
+    rec.push_str(keys::MEMORY_COMPRESS, m.compress_bps as f32);
+    rec.push_str(keys::MEMORY_DECOMPRESS, m.decompress_bps as f32);
+    rec.push_str(keys::MEMORY_SWAPIN, m.swapin_bps as f32);
+    rec.push_str(keys::MEMORY_SWAPOUT, m.swapout_bps as f32);
     m
 }
 

@@ -39,6 +39,14 @@ pub mod keys {
     pub const MEMORY_PERCENT: &str = "mem.pct";
     /// 記憶體壓力（0～100，畫面用；見 MemorySample::pressure_percent）。
     pub const MEMORY_PRESSURE: &str = "mem.pressure";
+    /// 記憶體壓縮速率（位元組/秒）。
+    pub const MEMORY_COMPRESS: &str = "mem.compress";
+    /// 記憶體解壓縮速率（位元組/秒）。
+    pub const MEMORY_DECOMPRESS: &str = "mem.decompress";
+    /// 寫到置換空間的速率（位元組/秒）。
+    pub const MEMORY_SWAPOUT: &str = "mem.swapout";
+    /// 從置換空間讀回的速率（位元組/秒）。
+    pub const MEMORY_SWAPIN: &str = "mem.swapin";
     /// GPU 整體使用率（%，Device Utilization）。
     pub const GPU_USAGE: &str = "gpu.usage";
     /// GPU 繪製（Renderer）使用率（%）。
@@ -139,6 +147,8 @@ pub struct Snapshot {
     pub bandwidth: Option<BandwidthSample>,
     /// 各 App 的資源用量；還沒有兩次讀值時是 None。每秒更新一次。
     pub apps: Option<AppsSample>,
+    /// 正在阻止睡眠的 App（電源斷言）；沒有時是空的。每秒更新一次。
+    pub sleep_blockers: Vec<SleepBlocker>,
     /// 實體連接埠（USB-C、MagSafe 等），依種類與編號排序；讀不到時是空的。每秒更新一次。
     pub ports: Vec<PortInfo>,
     /// 已連線的藍牙裝置與電量；還沒讀過或讀不到時 None，沒有已連線裝置時是空的。約每 15 秒更新一次。
@@ -248,6 +258,14 @@ pub struct MemorySample {
     pub swap_total: u64,
     /// 記憶體壓力等級。
     pub pressure: MemoryPressure,
+    /// 壓縮速率（位元組/秒，上次取樣以來）；第一次取樣是 0。
+    pub compress_bps: f64,
+    /// 解壓縮速率（位元組/秒）。
+    pub decompress_bps: f64,
+    /// 寫到置換空間（swap out）的速率（位元組/秒）。
+    pub swapout_bps: f64,
+    /// 從置換空間讀回（swap in）的速率（位元組/秒）。
+    pub swapin_bps: f64,
 }
 
 impl MemorySample {
@@ -620,6 +638,21 @@ pub struct BluetoothBattery {
     pub part: String,
     /// 電量（%）。
     pub percent: f32,
+}
+
+/// 一個正在阻止睡眠的電源斷言（IOPMCopyAssertionsByProcess）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct SleepBlocker {
+    /// App 名稱（同 App 排行的合併方式：.app 的名字，或行程名稱）。
+    pub app: String,
+    /// 行程 pid。
+    pub pid: i32,
+    /// 擋的是什麼：阻止系統睡眠、阻止螢幕關閉、阻止睡眠（含闔蓋）。
+    pub kind: String,
+    /// App 給的原因（AssertName，例如「caffeinate command-line tool」「Playing audio」）。
+    pub reason: String,
+    /// 已經擋了多久（秒）；讀不到時 None。
+    pub seconds: Option<f64>,
 }
 
 /// 一個實體連接埠的狀態（IORegistry 的 IOPort）。

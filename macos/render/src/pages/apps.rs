@@ -1,7 +1,7 @@
 //! App 排行頁：依 CPU 能耗排序的 App 表（行程數、CPU、GPU、CPU 能耗、記憶體、磁碟讀寫），讀不到的系統行程合計一列，
 //! 下方是「記憶體用最多」「GPU 用最多」（GPU 連 root 行程都讀得到）與說明表。資料來自 proc_pid_rusage，每秒更新；只讀得到自己的行程。
 
-use osview_model::{AppUsage, AppsSample, Snapshot};
+use osview_model::{AppUsage, AppsSample, SleepBlocker, Snapshot};
 use skia_safe::Rect;
 
 use crate::format;
@@ -20,20 +20,13 @@ pub fn energy_text(w: f32) -> String {
 }
 
 /// 【行為】畫 App 排行整頁。
-pub fn draw(c: &skia_safe::Canvas, a: Rect, _s: &Snapshot, apps: &AppsSample) {
+pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
     let y = pagekit::header(c, a, "App 排行", &format!("你的行程 {}／{} 個　·　每秒更新", apps.readable, apps.total));
 
-    let spec: Vec<(String, String)> = vec![
-        ("CPU 使用率".to_string(), "100% = 一顆核心".to_string()),
-        ("GPU 使用率".to_string(), "100% = 整顆 GPU".to_string()),
-        ("CPU 能耗".to_string(), "只算 CPU（估計）".to_string()),
-        ("讀得到的合計".to_string(), energy_text(apps.energy_total_w)),
-        ("讀不到".to_string(), "root 與其他使用者的行程".to_string()),
-        ("資料來源".to_string(), "rusage、GPU 用戶端".to_string()),
-    ];
-    let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
-    let bottom_h = f32::max(MEM_ROWS as f32 * 24.0 + 24.0, spec_h);
-    let table_bottom = a.bottom - bottom_h - 24.0;
+    // 底部三欄（記憶體、GPU、阻止睡眠）各列 MEM_ROWS 個，上面一行說明
+    let bottom_h = MEM_ROWS as f32 * 24.0 + 24.0;
+    let note_h = 26.0;
+    let table_bottom = a.bottom - bottom_h - 24.0 - note_h;
 
     // 欄位：名稱靠左，其他靠右對齊在各自的右緣
     let w = a.width();
@@ -90,11 +83,17 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, _s: &Snapshot, apps: &AppsSample) {
     let others = apps.others_cpu_percent.map_or("—".to_string(), |p| format!("{p:.1}%"));
     mono(c, &others, x_cpu, oy + 4.0, theme::TEXT_DIM);
 
-    // 底部：記憶體用最多、GPU 用最多、說明
+    // 說明一行
+    let note = format!(
+        "CPU 100% = 一顆核心、GPU 100% = 整顆 GPU；CPU 能耗只算 CPU（估計），讀得到的合計 {}；root 與其他使用者的行程讀不到 CPU 細節",
+        energy_text(apps.energy_total_w)
+    );
+    gfx::text(c, &ellipsize(&note, 11.0, Face::Ui, a.width()), a.left, a.bottom - bottom_h - note_h - 4.0, 11.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+
+    // 底部三欄：記憶體用最多、GPU 用最多、阻止睡眠
     let bottom_top = a.bottom - bottom_h;
-    let spec_box = gfx::spec_table(c, a.right, bottom_top + (bottom_h - spec_h) / 2.0, &spec);
-    let right = spec_box.left - 32.0;
-    let col_w = (right - a.left - 28.0) / 2.0;
+    let gap = 28.0;
+    let col_w = (a.width() - gap * 2.0) / 3.0;
     let mut by_mem: Vec<&AppUsage> = apps.apps.iter().filter(|a| a.cpu_known).collect();
     by_mem.sort_by(|x, y| y.memory.cmp(&x.memory));
     let mem_rows: Vec<(String, f32, String)> =
@@ -104,7 +103,36 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, _s: &Snapshot, apps: &AppsSample) {
     by_gpu.sort_by(|x, y| y.gpu_percent.total_cmp(&x.gpu_percent));
     let gpu_rows: Vec<(String, f32, String)> =
         by_gpu.iter().take(MEM_ROWS).map(|a| (a.name.clone(), a.gpu_percent, gpu_text(a.gpu_percent))).collect();
-    bar_list(c, a.left + col_w + 28.0, bottom_top, col_w, "GPU 用最多（含系統行程）", &gpu_rows, theme::GPU, "目前沒有 App 在用 GPU");
+    bar_list(c, a.left + col_w + gap, bottom_top, col_w, "GPU 用最多（含系統行程）", &gpu_rows, theme::GPU, "目前沒有 App 在用 GPU");
+    sleep_list(c, a.left + (col_w + gap) * 2.0, bottom_top, col_w, &s.sleep_blockers);
+}
+
+/// 【行為】擋睡眠多久的字樣：「12 秒」「5 分」「2 小時 05 分」。
+pub fn duration_text(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    if s < 60 { format!("{s} 秒") } else if s < 3600 { format!("{} 分", s / 60) } else { format!("{} 小時 {:02} 分", s / 3600, s % 3600 / 60) }
+}
+
+/// 畫「阻止睡眠」一欄：每個斷言一列 App 名稱與擋了多久，下面一行擋的種類與原因；沒有時寫「沒有 App 在阻止睡眠」。
+fn sleep_list(c: &skia_safe::Canvas, left: f32, top: f32, width: f32, list: &[SleepBlocker]) {
+    gfx::label(c, "阻止睡眠", left, top, 12.0, theme::TEXT_DIM);
+    if list.is_empty() {
+        gfx::text(c, "沒有 App 在阻止睡眠", left, top + 24.0, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+        return;
+    }
+    for (i, b) in list.iter().take(MEM_ROWS / 2).enumerate() {
+        let y = top + 24.0 + i as f32 * 48.0;
+        let dur = b.seconds.map_or(String::new(), duration_text);
+        let dw = gfx::measure(&dur, 12.0, Face::Ui);
+        let face = gfx::face_for(&b.app, false);
+        gfx::text(c, &ellipsize(&b.app, 13.0, face, width - dw - 12.0), left, y, 13.0, theme::WARN, face, TextAlign::Left);
+        gfx::text(c, &dur, left + width, y + 1.0, 12.0, theme::TEXT_SOFT, Face::Ui, TextAlign::Right);
+        let detail = if b.reason.is_empty() { b.kind.clone() } else { format!("{}：{}", b.kind, b.reason) };
+        gfx::text(c, &ellipsize(&detail, 11.0, Face::Ui, width), left, y + 20.0, 11.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+    }
+    if list.len() > MEM_ROWS / 2 {
+        gfx::text(c, &format!("還有 {} 個", list.len() - MEM_ROWS / 2), left, top + 24.0 + (MEM_ROWS / 2) as f32 * 48.0, 11.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+    }
 }
 
 /// 【行為】GPU 使用率字樣：0.05% 以下寫「0%」，10% 以下一位小數，以上整數。

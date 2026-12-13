@@ -263,7 +263,7 @@ fn rusage(pid: i32) -> Option<RusageV6> {
 
 /// 【行為】行程所屬的 App 名稱：執行檔路徑裡最外層的「X.app」取 X（所以 Code Helper 會算在 Visual Studio Code 底下）；
 ///   不在 .app 裡的用行程名稱。都讀不到時回「pid N」。
-fn app_name(pid: i32) -> String {
+pub(crate) fn app_name(pid: i32) -> String {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32) };
     if n > 0 {

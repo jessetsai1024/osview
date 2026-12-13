@@ -6,9 +6,9 @@ use skia_safe::gradient::{shaders, Colors, Gradient, Interpolation};
 use skia_safe::{Canvas, ClipOp, Color, Color4f, Paint, PaintStyle, Rect, TileMode};
 
 use crate::format;
-use crate::gfx::{self, SeriesStyle};
+use crate::gfx::{self, SeriesStyle, TextAlign};
 use crate::pagekit::{self, StatItem};
-use crate::theme::{self, with_alpha};
+use crate::theme::{self, with_alpha, Face};
 
 const APP_TOP: Color = Color::from_rgb(0xc6, 0xa6, 0xff);
 const APP_BOTTOM: Color = Color::from_rgb(0x8f, 0x63, 0xf0);
@@ -43,7 +43,8 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
     let bottom_h = (2.0 * 52.0 + 14.0f32).max(spec_h);
     let comp_h = 96.0;
     let pressure_h = 56.0;
-    let chart_bottom = a.bottom - bottom_h - 24.0 - comp_h - 18.0 - pressure_h - 22.0 - 18.0;
+    let swap_h = 70.0;
+    let chart_bottom = a.bottom - bottom_h - 24.0 - comp_h - 18.0 - pressure_h - 22.0 - 18.0 - swap_h - 22.0 - 18.0;
 
     // 使用量曲線
     let cy = pagekit::label_row(c, a.left, a.right, y, &format!("記憶體使用量（過去 {}）", format::window(s.window_seconds)), &format::bytes(m.total));
@@ -51,9 +52,30 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
     let inner = pagekit::chart_card(c, card, theme::MEMORY, m.percent() / 100.0, 4, 10, 10.0);
     gfx::series(c, inner, s.history(keys::MEMORY_PERCENT), 100.0, theme::MEMORY, frac, SeriesStyle::default());
 
+    // 置換活動：壓縮、解壓縮、Swap 寫出／讀回（位元組/秒）；平常幾乎是 0，記憶體不夠時會先看到壓縮、再看到 Swap
+    let sy = chart_bottom + 18.0;
+    let rates = [
+        (keys::MEMORY_COMPRESS, COMPRESSED, "壓縮", m.compress_bps),
+        (keys::MEMORY_DECOMPRESS, theme::MEMORY, "解壓縮", m.decompress_bps),
+        (keys::MEMORY_SWAPOUT, theme::DANGER, "Swap 寫出", m.swapout_bps),
+        (keys::MEMORY_SWAPIN, theme::WARN, "Swap 讀回", m.swapin_bps),
+    ];
+    let peak = rates.iter().filter_map(|r| s.history(r.0)).flat_map(|h| h.iter()).filter(|v| !v.is_nan()).fold(0.0f64, |acc, &v| acc.max(v as f64));
+    let smax = format::nice_max(peak * 1.1, 1024.0 * 1024.0) as f32;
+    let mut lx = a.left + gfx::label(c, "置換活動", a.left, sy, 12.0, theme::TEXT_DIM) + 18.0;
+    for (_, color, name, v) in &rates {
+        lx = pagekit::legend(c, lx, sy, *color, &format!("{name} {}", format::rate(*v)), 12.0);
+    }
+    gfx::text(c, &format::rate(smax as f64), a.right, sy, 12.0, theme::TEXT_DIM, Face::Mono, TextAlign::Right);
+    let busy = rates.iter().map(|r| r.3).fold(0.0f64, f64::max);
+    let inner = pagekit::chart_card(c, Rect::new(a.left, sy + 22.0, a.right, sy + 22.0 + swap_h), COMPRESSED, (busy / smax as f64).min(1.0) as f32 * 0.6, 2, 10, 8.0);
+    for (key, color, _, _) in &rates {
+        gfx::series(c, inner, s.history(key), smax, *color, frac, SeriesStyle { fill: false, glow: false, ..SeriesStyle::default() });
+    }
+
     // 記憶體壓力曲線：顏色跟著目前等級
     let pc = pressure_color(m.pressure);
-    let py = pagekit::label_row(c, a.left, a.right, chart_bottom + 18.0, "記憶體壓力", pressure_name(m.pressure));
+    let py = pagekit::label_row(c, a.left, a.right, sy + 22.0 + swap_h + 18.0, "記憶體壓力", pressure_name(m.pressure));
     let inner = pagekit::chart_card(c, Rect::new(a.left, py, a.right, py + pressure_h), pc, 0.0, 2, 10, 8.0);
     gfx::series(c, inner, s.history(keys::MEMORY_PRESSURE), 100.0, pc, frac, SeriesStyle { glow: false, ..SeriesStyle::default() });
 
