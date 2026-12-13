@@ -54,7 +54,7 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, ane: &AneSample, frac: f32, time:
         ),
         AneSource::MemoryTraffic => (
             "Apple 沒有公開 Neural Engine 的使用率，這顆晶片也讀不到它的中斷次數。這裡畫的是記憶體控制器每秒取樣到它在讀寫記憶體的次數：",
-            "閒置時是 0，跑影像辨識、語音、Apple Intelligence 這類 AI 工作時會升到每秒數千（連續跑影像分類時實測約 4400～4900）。",
+            "閒置時是 0，跑影像辨識、語音、Apple Intelligence 這類 AI 工作時會升到每秒數千（一直在讀寫時約 4400，是計數器的上限）。",
         ),
     };
     gfx::text(c, line1, a.left, ny, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);

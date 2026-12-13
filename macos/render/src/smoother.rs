@@ -86,6 +86,20 @@ impl DisplaySmoother {
             b.amperage_ma = self.f("battery.amperage", b.amperage_ma);
             b.temp = self.n("battery.temp", b.temp);
             b.adapter_input_w = self.n("battery.adapter", b.adapter_input_w);
+            b.system_load_w = self.n("battery.load", b.system_load_w);
+            b.adapter_loss_w = self.n("battery.loss", b.adapter_loss_w);
+            for p in &mut b.ports {
+                p.watts = self.f(&format!("battery.port.{}", p.index), p.watts);
+                p.amps = self.f(&format!("battery.port.{}.amps", p.index), p.amps);
+            }
+        }
+        if let Some(b) = &mut out.bandwidth {
+            b.total_gbps = self.f("bw.total", b.total_gbps);
+            b.read_gbps = self.n("bw.read", b.read_gbps);
+            b.write_gbps = self.n("bw.write", b.write_gbps);
+            for u in &mut b.units {
+                u.gbps = self.f(&format!("bw.unit.{}", u.name), u.gbps);
+            }
         }
         out
     }

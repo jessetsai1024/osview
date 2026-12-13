@@ -76,15 +76,24 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, b: &BatterySample, frac: f32) {
         (true, None) => "已接上".to_string(),
         (false, _) => "未接上".to_string(),
     };
-    let spec: Vec<(String, String)> = vec![
-        ("目前容量".to_string(), mah(b.remaining_mah)),
-        ("充飽容量".to_string(), mah(b.full_mah)),
+    let capacity = match (b.remaining_mah, b.full_mah) {
+        (Some(r), Some(f)) => format!("{r} / {f} mAh"),
+        _ => mah(b.remaining_mah.or(b.full_mah)),
+    };
+    let mut spec: Vec<(String, String)> = vec![
+        ("剩餘／充飽".to_string(), capacity),
         ("設計容量".to_string(), mah(b.design_mah)),
         ("循環次數".to_string(), cycles),
         ("電壓／電流".to_string(), format!("{:.2} V　{} mA", b.voltage, b.amperage_ma.round() as i32)),
         ("電源轉接器".to_string(), adapter),
         ("轉接器輸入".to_string(), format::watts(b.adapter_input_w)),
+        ("整機負載".to_string(), format::watts(b.system_load_w)),
+        ("轉換損耗（估計）".to_string(), format::watts(b.adapter_loss_w)),
     ];
+    for p in &b.ports {
+        let who = if p.devices.is_empty() { String::new() } else { format!("，{}", p.devices.join("、")) };
+        spec.push((format!("USB-C 埠 {} 輸出", p.index), format!("{}（{:.0} V{who}）", format::watts(Some(p.watts)), p.volts)));
+    }
     let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
     let gauge_size = 150.0;
     let bottom_h = f32::max(gauge_size, spec_h);

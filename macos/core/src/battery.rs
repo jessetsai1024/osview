@@ -1,11 +1,12 @@
 //! 電池與充電資訊：IORegistry 的 AppleSmartBattery 節點（不需權限）。溫度不在這裡，由 sensors.rs 從 SMC 補上。
 
 use core_foundation::string::CFString;
-use core_foundation_sys::base::CFTypeRef;
+use core_foundation_sys::array::{CFArrayGetTypeID, CFArrayRef};
+use core_foundation_sys::base::{CFGetTypeID, CFTypeRef};
 use core_foundation_sys::dictionary::CFDictionaryRef;
 
 use crate::ffi::*;
-use osview_model::{BatterySample, ChargeState};
+use osview_model::{BatterySample, ChargeState, PortPower};
 
 /// AvgTimeToEmpty／AvgTimeToFull 的「還在估算」值。
 const TIME_UNKNOWN: i64 = 65535;
@@ -29,6 +30,7 @@ pub(crate) struct BatteryReader {
     battery_data: CFString,
     adapter: CFString,
     telemetry: CFString,
+    power_out: CFString,
 }
 
 // SAFETY：CFString 鍵建好後不再修改、IoObject 是 Mach port；同一時間只由一條執行緒使用（外層有 Mutex）。
@@ -55,6 +57,7 @@ impl BatteryReader {
             battery_data: k("BatteryData"),
             adapter: k("AdapterDetails"),
             telemetry: k("PowerTelemetryData"),
+            power_out: k("PowerOutDetails"),
         };
         r.flag(&r.installed).unwrap_or(false).then_some(r)
     }
@@ -103,11 +106,14 @@ impl BatteryReader {
             if is_dict(adapter.get()) { dict_get(adapter.get() as CFDictionaryRef, key) } else { std::ptr::null() }
         };
         let telemetry = self.node.property(&self.telemetry);
-        let adapter_input_w = if external && is_dict(telemetry.get()) {
-            cf_i64(dict_get(telemetry.get() as CFDictionaryRef, "SystemPowerIn")).filter(|v| *v > 0).map(|mw| mw as f32 / 1000.0)
-        } else {
-            None
+        let tel = |key: &str| -> Option<i64> {
+            if is_dict(telemetry.get()) { cf_i64(dict_get(telemetry.get() as CFDictionaryRef, key)) } else { None }
         };
+        let adapter_input_w = if external { tel("SystemPowerIn").filter(|v| *v > 0).map(|mw| mw as f32 / 1000.0) } else { None };
+        let system_load_w = tel("SystemLoad").filter(|v| *v > 0).map(|mw| mw as f32 / 1000.0);
+        // AdapterEfficiencyLoss 跟 SystemEnergyConsumed、WallEnergyEstimate 同單位：乘 3.6 才是毫瓦
+        // （實測 SystemEnergyConsumed × 3.6 = SystemPowerIn、WallEnergyEstimate − SystemEnergyConsumed = AdapterEfficiencyLoss）
+        let adapter_loss_w = if external { tel("AdapterEfficiencyLoss").filter(|v| *v >= 0).map(|v| v as f32 * 3.6 / 1000.0) } else { None };
 
         Some(BatterySample {
             percent: percent.clamp(0.0, 100.0),
@@ -126,8 +132,71 @@ impl BatteryReader {
             adapter_name: if external { cf_string(ad("Name")).filter(|s| !s.is_empty()) } else { None },
             adapter_watts: if external { cf_i64(ad("Watts")).filter(|w| *w > 0).map(|w| w as f32) } else { None },
             adapter_input_w,
+            system_load_w,
+            adapter_loss_w,
+            ports: self.ports(),
         })
     }
+
+    /// PowerOutDetails：每個 USB-C 埠對外供電的狀態，依埠編號排序；沒有這個屬性時是空的。
+    fn ports(&self) -> Vec<PortPower> {
+        let list = self.node.property(&self.power_out);
+        let v = list.get();
+        if v.is_null() || unsafe { CFGetTypeID(v) != CFArrayGetTypeID() } {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        array_for_each(v as CFArrayRef, |d| {
+            if !is_dict(d) {
+                return;
+            }
+            let d = d as CFDictionaryRef;
+            let get = |k: &str| cf_i64(dict_get(d, k));
+            let Some(index) = get("PortIndex") else { return };
+            // Watts、PDPowermW 是毫瓦，ConfiguredVoltage 是毫伏，Current 是毫安
+            out.push(PortPower {
+                index: index.max(0) as u32,
+                watts: get("Watts").unwrap_or(0).max(0) as f32 / 1000.0,
+                volts: get("ConfiguredVoltage").unwrap_or(0).max(0) as f32 / 1000.0,
+                amps: get("Current").unwrap_or(0).max(0) as f32 / 1000.0,
+                limit_w: get("PDPowermW").filter(|w| *w > 0).map(|w| w as f32 / 1000.0),
+                devices: Vec::new(),
+            });
+        });
+        out.sort_by_key(|p| p.index);
+        if !out.is_empty() {
+            let devices = usb_devices_by_port();
+            for p in &mut out {
+                p.devices = devices.iter().filter(|(i, _)| *i == p.index).map(|(_, n)| n.clone()).collect();
+            }
+        }
+        out
+    }
+}
+
+/// 【行為】列出每個 USB 裝置插在哪個 USB-C 埠：（埠編號, 裝置名稱）。從裝置往上找 UsbIOPort 屬性
+///   （XHCI 的埠節點才有，值是「…/Port-USB-C@2」這種路徑），取 @ 後面的數字；Hub 本身不列，只列 Hub 底下的裝置。
+fn usb_devices_by_port() -> Vec<(u32, String)> {
+    let name_key = CFString::new("USB Product Name");
+    let class_key = CFString::new("bDeviceClass");
+    let mut out = Vec::new();
+    for dev in services("IOUSBHostDevice") {
+        // bDeviceClass 9 是 Hub
+        if cf_i64(dev.property(&class_key).get()) == Some(9) {
+            continue;
+        }
+        let Some(name) = cf_string(dev.property(&name_key).get()).filter(|n| !n.is_empty()) else { continue };
+        let Some(path) = cf_string(dev.search_parents("UsbIOPort").get()) else { continue };
+        if let Some(port) = port_number(&path) {
+            out.push((port, name));
+        }
+    }
+    out
+}
+
+/// 「…/Port-USB-C@2」取出 2；格式不對時 None。
+fn port_number(path: &str) -> Option<u32> {
+    path.rsplit('/').next()?.strip_prefix("Port-USB-C@")?.parse().ok()
 }
 
 /// 電流若被存成 32 位元無號數（負值變成 42 億多），轉回有號；本來就是 64 位元有號的值不變。
@@ -145,6 +214,12 @@ mod tests {
         assert_eq!(signed32(1500), 1500);
         assert_eq!(signed32(u32::MAX as i64 - 1199), -1200);
     }
+
+    #[test]
+    fn port_number_from_usb_io_port_path() {
+        assert_eq!(port_number("IOService:/AppleARMPE/arm-io@10F00000/hpm1@A/AppleHPMDeviceHALType3@A/Port-USB-C@2"), Some(2));
+        assert_eq!(port_number("IOService:/foo/Port-MagSafe@1"), None);
+    }
 }
 
 // #region AI-NOTES
@@ -152,5 +227,9 @@ mod tests {
 // 2026-12-13 Mac17,3（macOS 27.2）實測：頂層有 CurrentCapacity（%）、Voltage（mV）、Amperage（mA）、CycleCount、
 //   DesignCycleCount9C、IsCharging、ExternalConnected、FullyCharged；mAh 只在 BatteryData 字典。
 //   接著電源、電量 90% 時 IsCharging=No、ChargerData.NotChargingReason 非 0（推測是充電上限），意義沒驗證，所以不解讀。
+//   PowerOutDetails 只看過一筆：PortIndex 2 接著 iPhone 15 在充電（5 V、364 mA、Watts=1874 毫瓦）；Port-USB-C@1 沒接東西，
+//   PowerOutDetails 也沒有它（推測只列有在供電的埠）。充電器接在 MagSafe（Port-USB-C@1 的 ConnectionActive=No）。
+//   PortIndex 對上 Port-USB-C@N 的 N；USB 裝置的父節點（usb-drdX-port-hs/ss）有 UsbIOPort 指向那個埠。
+//   PowerTelemetryData 的各值在拔電時是否還在沒驗證。
 //   SMC 的 PPBR 在 Amperage=0 時讀到 1.3，意義不明，沒用。放電與充電中的 Amperage 正負號尚未在實機上驗證。
 // #endregion

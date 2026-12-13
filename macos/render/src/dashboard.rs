@@ -1,5 +1,6 @@
 //! 整個內容區（標題列以下）的畫面：背景、左側裝置清單（含迷你即時圖）、右側目前選取的頁面。從 Windows Rust 版移植，
-//! 側欄換成 Mac 的八類：CPU、記憶體、磁碟、網路、GPU、Neural Engine、功耗與散熱、電池（只有筆電有）。
+//! 側欄換成 Mac 的九類：CPU、記憶體、記憶體頻寬（讀得到 PMP 時）、磁碟、網路、GPU、Neural Engine、功耗與散熱、
+//! 電池（只有筆電有）。
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -27,6 +28,8 @@ pub enum PageKind {
     Cpu,
     /// 記憶體頁。
     Memory,
+    /// 記憶體頻寬頁（讀得到 PMP 時）。
+    Bandwidth,
     /// 某顆磁碟，id 是磁碟編號。
     Disk,
     /// 某張網卡，id 是 BSD 名稱（例如 en0）。
@@ -162,6 +165,9 @@ impl Dashboard {
         match self.selected.kind {
             PageKind::Cpu => pages::cpu::draw(c, a, s, frac),
             PageKind::Memory => pages::memory::draw(c, a, s, frac),
+            PageKind::Bandwidth => {
+                if let Some(b) = &s.bandwidth { pages::bandwidth::draw(c, a, s, b, frac) }
+            }
             PageKind::Disk => {
                 if let Some(d) = s.disks.iter().find(|d| d.index.to_string() == *id) { pages::disk::draw(c, a, s, d, frac) }
             }
@@ -228,8 +234,8 @@ impl Dashboard {
 
 fn hist(s: &Snapshot, key: &str) -> Option<Vec<f32>> { s.history(key).map(<[f32]>::to_vec) }
 
-/// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、記憶體、各顆磁碟、各張網卡、GPU、Neural Engine、功耗與散熱、電池。
-///   GPU 與 Neural Engine 讀不到時、沒有電池時不列。給 --dump 決定要畫哪幾頁用。
+/// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、記憶體、記憶體頻寬、各顆磁碟、各張網卡、GPU、Neural Engine、
+///   功耗與散熱、電池。記憶體頻寬、GPU 與 Neural Engine 讀不到時、沒有電池時不列。給 --dump 決定要畫哪幾頁用。
 pub fn page_list(s: &Snapshot) -> Vec<PageRef> {
     build_items(s).into_iter().map(|i| i.page).collect()
 }
@@ -257,6 +263,17 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             max: 100.0,
         },
     ];
+    if let Some(b) = &s.bandwidth {
+        let h = hist(s, keys::BW_TOTAL);
+        let max = pages::bandwidth::scale(&[h.as_deref()], 10.0);
+        // 讀、寫低於最小一檔（4 GB/s）時不準，這時只顯示總量
+        let value = match (b.read_gbps, b.write_gbps) {
+            (Some(r), Some(w)) if r >= 4.0 || w >= 4.0 => format!("讀 {r:.1}　寫 {w:.1} GB/s"),
+            _ => "流量很少".to_string(),
+        };
+        list.push(SideItem { page: PageRef::new(PageKind::Bandwidth, ""), name: "記憶體頻寬".into(),
+            sub: format!("DRAM {}", pages::bandwidth::value_text(b.total_gbps, b.total_clipped, 4.0)), value, color: theme::MEMORY, history: h, max });
+    }
     for d in &s.disks {
         let sub = if d.model.is_empty() { pages::disk::kind_text(d) } else { d.model.clone() };
         list.push(SideItem { page: PageRef::new(PageKind::Disk, d.index.to_string()), name: format!("磁碟 {}", d.index), sub,
@@ -308,7 +325,7 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
 
 fn accent_of(p: &PageRef) -> Color {
     match p.kind {
-        PageKind::Memory => theme::MEMORY,
+        PageKind::Memory | PageKind::Bandwidth => theme::MEMORY,
         PageKind::Disk => theme::DISK,
         PageKind::Network => theme::NETWORK,
         PageKind::Ane => theme::NPU,

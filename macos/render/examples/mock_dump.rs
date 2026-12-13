@@ -80,6 +80,13 @@ fn main() {
     h.insert(keys::BATTERY_PERCENT.into(), series(&mut rng, n, 62.0, 0.3, 0.0));
     h.insert(keys::BATTERY_CHARGE.into(), series(&mut rng, n, 24.0, 3.0, 6.0));
     h.insert(keys::BATTERY_DRAIN.into(), Arc::from(vec![0.0f32; n]));
+    h.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 6.0, 2.0, 20.0));
+    h.insert(keys::BW_READ.into(), series(&mut rng, n, 3.6, 1.2, 12.0));
+    h.insert(keys::BW_WRITE.into(), series(&mut rng, n, 2.4, 0.8, 8.0));
+    h.insert(keys::bw_unit("EACC0"), series(&mut rng, n, 2.6, 0.8, 4.0));
+    h.insert(keys::bw_unit("PACC0"), series(&mut rng, n, 0.8, 0.6, 10.0));
+    h.insert(keys::bw_unit("AGX"), series(&mut rng, n, 1.4, 0.6, 6.0));
+    h.insert(keys::bw_unit("ANE0"), series(&mut rng, n, 0.0, 0.0, 3.0));
 
     let snap = Arc::new(Snapshot {
         window_seconds: MAX_WINDOW_SECONDS as f64,
@@ -117,6 +124,22 @@ fn main() {
             remaining_mah: Some(2911), full_mah: Some(4696), design_mah: Some(4629), cycle_count: Some(4), design_cycles: Some(1000),
             minutes_to_empty: None, minutes_to_full: Some(74), temp: Some(31.2),
             adapter_name: Some("96W USB-C Power Adapter".into()), adapter_watts: Some(96.0), adapter_input_w: Some(38.4),
+            system_load_w: Some(14.4), adapter_loss_w: Some(2.1),
+            ports: vec![
+                PortPower { index: 1, watts: 4.6, volts: 9.0, amps: 0.51, limit_w: Some(15.0), devices: Vec::new() },
+                PortPower { index: 2, watts: 1.87, volts: 5.0, amps: 0.364, limit_w: Some(15.0), devices: vec!["iPhone".into()] },
+            ],
+        }),
+        bandwidth: Some(BandwidthSample {
+            total_gbps: 6.2, read_gbps: Some(3.7), write_gbps: Some(2.5), total_clipped: false,
+            units: vec![
+                BandwidthUnit { name: "EACC0".into(), gbps: 2.61, clipped: false },
+                BandwidthUnit { name: "PACC0".into(), gbps: 0.82, clipped: false },
+                BandwidthUnit { name: "AGX".into(), gbps: 1.45, clipped: false },
+                BandwidthUnit { name: "ANE0".into(), gbps: 0.0, clipped: false },
+                BandwidthUnit { name: "DISP".into(), gbps: 0.6, clipped: false },
+                BandwidthUnit { name: "ANS".into(), gbps: 0.12, clipped: false },
+            ],
         }),
         history: Arc::new(h),
     });
@@ -142,11 +165,13 @@ fn main() {
     let variants = [
         ("BatteryDischarging", BatterySample {
             percent: 15.0, state: ChargeState::Discharging, external: false, amperage_ma: -720.0, minutes_to_full: None, minutes_to_empty: Some(95),
-            adapter_name: None, adapter_watts: None, adapter_input_w: None, ..base.clone()
+            adapter_name: None, adapter_watts: None, adapter_input_w: None, adapter_loss_w: None, system_load_w: Some(9.1), ports: Vec::new(),
+            ..base.clone()
         }, drain_hist),
         ("BatteryNotCharging", BatterySample {
             percent: 90.0, state: ChargeState::NotCharging, amperage_ma: 0.0, minutes_to_full: None, adapter_name: Some("40W Pwr Adapter 60W Max".into()),
-            adapter_watts: Some(60.0), adapter_input_w: Some(21.7), ..base.clone()
+            adapter_watts: Some(60.0), adapter_input_w: Some(21.7), system_load_w: Some(21.7), adapter_loss_w: Some(1.7),
+            ports: vec![PortPower { index: 2, watts: 1.87, volts: 5.0, amps: 0.364, limit_w: Some(15.0), devices: Vec::new() }], ..base.clone()
         }, (*snap.history).clone()),
     ];
     for (name, b, hist) in variants {
@@ -160,6 +185,31 @@ fn main() {
         let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
         std::fs::write(dir.join(format!("{name}.png")), data.as_bytes()).unwrap();
     }
-    let desktop = Snapshot { battery: None, ..(*snap).clone() };
-    assert!(dashboard::page_list(&desktop).iter().all(|p| p.kind != dashboard::PageKind::Battery), "沒有電池時不該列電池頁");
+    // 記憶體頻寬：CPU 效能核心與總量碰到刻度上限
+    let mut clip_hist = (*snap.history).clone();
+    clip_hist.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 118.0, 6.0, 0.0));
+    clip_hist.insert(keys::bw_unit("PACC0"), Arc::from(vec![32.0f32; n]));
+    clip_hist.insert(keys::BW_READ.into(), series(&mut rng, n, 65.0, 4.0, 0.0));
+    clip_hist.insert(keys::BW_WRITE.into(), series(&mut rng, n, 53.0, 4.0, 0.0));
+    let clipped = BandwidthSample {
+        total_gbps: 128.0, read_gbps: Some(70.0), write_gbps: Some(58.0), total_clipped: true,
+        units: vec![
+            BandwidthUnit { name: "PACC0".into(), gbps: 32.0, clipped: true },
+            BandwidthUnit { name: "EACC0".into(), gbps: 1.7, clipped: false },
+            BandwidthUnit { name: "AGX".into(), gbps: 0.4, clipped: false },
+        ],
+    };
+    let v = Arc::new(Snapshot { bandwidth: Some(clipped), history: Arc::new(clip_hist), ..(*snap).clone() });
+    let mut surface = surfaces::raster_n32_premul(((width * scale) as i32, (height * scale) as i32)).unwrap();
+    surface.canvas().scale((scale, scale));
+    let mut dash = Dashboard::new();
+    dash.selected = dashboard::PageRef::new(dashboard::PageKind::Bandwidth, "");
+    dash.draw(surface.canvas(), Size::new(width, height), Some(&v), v.time);
+    let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
+    std::fs::write(dir.join("BandwidthClipped.png"), data.as_bytes()).unwrap();
+
+    let desktop = Snapshot { battery: None, bandwidth: None, ..(*snap).clone() };
+    let pages = dashboard::page_list(&desktop);
+    assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Battery), "沒有電池時不該列電池頁");
+    assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Bandwidth), "沒有 PMP 時不該列記憶體頻寬頁");
 }

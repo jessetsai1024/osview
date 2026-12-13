@@ -58,6 +58,11 @@ pub fn watts(w: Option<f32>) -> String {
     }
 }
 
+/// 【行為】頻寬字樣：100 GB/s 以上「120 GB/s」、10 以上「15.2 GB/s」、以下「3.67 GB/s」。
+pub fn gbps(v: f32) -> String {
+    if v >= 100.0 { format!("{v:.0} GB/s") } else if v >= 10.0 { format!("{v:.1} GB/s") } else { format!("{v:.2} GB/s") }
+}
+
 /// 【行為】分鐘數轉「3 小時 05 分」（不到 1 小時時「42 分」）；None 回傳「—」。
 pub fn minutes(m: Option<u32>) -> String {
     match m {

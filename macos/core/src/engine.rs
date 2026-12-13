@@ -227,6 +227,19 @@ impl Engine {
         if let Some(f) = power.fan_rpm {
             self.rec.push_str(keys::FAN, f);
         }
+        let bandwidth = sensors.and_then(|s| s.bandwidth.clone());
+        if let Some(b) = &bandwidth {
+            self.rec.push_str(keys::BW_TOTAL, b.total_gbps);
+            if let Some(v) = b.read_gbps {
+                self.rec.push_str(keys::BW_READ, v);
+            }
+            if let Some(v) = b.write_gbps {
+                self.rec.push_str(keys::BW_WRITE, v);
+            }
+            for u in &b.units {
+                self.rec.push(keys::bw_unit(&u.name), u.gbps);
+            }
+        }
         let battery = sensors.and_then(|s| s.battery.clone());
         if let Some(b) = &battery {
             let w = b.power_w();
@@ -248,6 +261,7 @@ impl Engine {
             ane,
             power,
             battery,
+            bandwidth,
             history: Arc::new(history),
         }
     }

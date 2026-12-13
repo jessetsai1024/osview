@@ -71,6 +71,12 @@ pub mod keys {
     pub const BATTERY_CHARGE: &str = "battery.charge";
     /// 電池放電功率（瓦；沒在放電時 0）。
     pub const BATTERY_DRAIN: &str = "battery.drain";
+    /// DRAM 讀寫總頻寬（GB/s）。
+    pub const BW_TOTAL: &str = "bw.total";
+    /// DRAM 讀取頻寬（GB/s）。
+    pub const BW_READ: &str = "bw.read";
+    /// DRAM 寫入頻寬（GB/s）。
+    pub const BW_WRITE: &str = "bw.write";
 
     /// 某顆核心（依 CpuTopology 的核心編號）的使用率（%）。
     pub fn cpu_core(core: usize) -> String { format!("cpu.core.{core}") }
@@ -84,6 +90,8 @@ pub mod keys {
     pub fn nic_send(key: &str) -> String { format!("net.{key}.send") }
     /// 某張網卡的接收速率（位元組/秒）。
     pub fn nic_recv(key: &str) -> String { format!("net.{key}.recv") }
+    /// 某個單元（PMP 單元名，例如 EACC0、AGX）的記憶體頻寬（GB/s）。
+    pub fn bw_unit(name: &str) -> String { format!("bw.unit.{name}") }
 }
 
 /// 【職責】某一次取樣的完整系統狀態，加上到這一次為止的歷史曲線；畫面只讀它，不碰任何資料來源。
@@ -117,6 +125,8 @@ pub struct Snapshot {
     pub power: PowerSample,
     /// 電池；沒有電池的機型（Mac mini、iMac、Mac Studio）是 None。
     pub battery: Option<BatterySample>,
+    /// 記憶體頻寬；讀不到 PMP 時是 None。每秒更新一次。
+    pub bandwidth: Option<BandwidthSample>,
     /// 各項指標的歷史曲線，鍵見 keys 模組。查不到的鍵代表該指標不存在。
     pub history: Arc<HashMap<String, Arc<[f32]>>>,
 }
@@ -327,7 +337,7 @@ pub struct GpuSample {
 pub enum AneSource {
     /// IOReport「ane 0」的中斷次數（M4 等）：閒置 0，跑 AI 時每秒數百到上千。
     Interrupts,
-    /// IOReport PMP「AF BW」的 ANE0 RD+WR 取樣數（M5，ane 0 訂閱不到時）：閒置 0，連續跑影像分類時實測約每秒 4400～4900。
+    /// IOReport PMP「AF BW」的 ANE0 RD+WR 有流量的取樣數（M5，ane 0 訂閱不到時）：閒置 0，最多約每秒 4400（PMP 的取樣頻率）。
     MemoryTraffic,
 }
 
@@ -429,6 +439,57 @@ pub struct BatterySample {
     pub adapter_watts: Option<f32>,
     /// 從轉接器輸入整機的功率（瓦，PowerTelemetryData 的 SystemPowerIn）；沒接時 None。
     pub adapter_input_w: Option<f32>,
+    /// 整機負載（瓦，PowerTelemetryData 的 SystemLoad）；接著電源時 = 轉接器輸入 − 充電功率。讀不到時 None。
+    pub system_load_w: Option<f32>,
+    /// 轉接器轉換損耗（瓦，估計值：PowerTelemetryData 的 AdapterEfficiencyLoss × 3.6 ÷ 1000）；沒接時 None。
+    pub adapter_loss_w: Option<f32>,
+    /// 各 USB-C 埠正在對外供電的狀態（PowerOutDetails）；沒有資料時是空的。
+    pub ports: Vec<PortPower>,
+}
+
+/// 一個 USB-C 埠對外供電的狀態。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortPower {
+    /// 埠編號（PowerOutDetails 的 PortIndex，對應 IORegistry 的 Port-USB-C@編號）。
+    pub index: u32,
+    /// 目前輸出功率（瓦）。
+    pub watts: f32,
+    /// 協商的電壓（伏特）。
+    pub volts: f32,
+    /// 目前電流（安培）。
+    pub amps: f32,
+    /// 這個埠可供電的上限（瓦，PDPowermW）；讀不到時 None。
+    pub limit_w: Option<f32>,
+    /// 插在這個埠上的 USB 裝置名稱（例如「iPhone」；接 Hub 時會有好幾個）；認不出來時是空的。
+    pub devices: Vec<String>,
+}
+
+/// 某個單元一次取樣的記憶體頻寬。
+#[derive(Clone, Debug)]
+pub struct BandwidthUnit {
+    /// PMP 的單元名，例如「EACC0」（CPU 節能核心叢集）、「PACC0」（效能核心叢集）、「AGX」（GPU）。畫面負責換成中文。
+    pub name: String,
+    /// 平均頻寬（GB/s，讀＋寫，單元送出的流量）；計數器最小一檔 1 GB/s，低於 1 的數字很粗。
+    pub gbps: f32,
+    /// 碰到計數器刻度上限（32 GB/s），實際可能更高。
+    pub clipped: bool,
+}
+
+/// 記憶體頻寬一次取樣的狀態；來自 PMP 的 IOReport 頻寬統計（私有），感測器執行緒每秒讀一次。
+/// 總量是記憶體控制器讀寫 DRAM 的量；各單元是它們送出到晶片內部匯流排的流量，加起來不等於總量。
+/// 計數器沒有零流量檔：總量最小一檔 4 GB/s、單元 1 GB/s，低於一檔的數字只能當「很少」看。
+#[derive(Clone, Debug)]
+pub struct BandwidthSample {
+    /// DRAM 讀寫總頻寬（GB/s）。
+    pub total_gbps: f32,
+    /// DRAM 讀取（GB/s）；低流量時跟寫入一樣停在最小一檔附近，加起來會比總量多。讀不到時 None。
+    pub read_gbps: Option<f32>,
+    /// DRAM 寫入（GB/s）；讀不到時 None。
+    pub write_gbps: Option<f32>,
+    /// 總量碰到計數器刻度上限（128 GB/s）。
+    pub total_clipped: bool,
+    /// 各單元，依 PMP 給的順序。
+    pub units: Vec<BandwidthUnit>,
 }
 
 impl BatterySample {
@@ -511,7 +572,7 @@ pub struct StaticInfo {
 //   各來源的實測結果與陷阱見 probe/src/main.rs 的 AI-NOTES 與記憶檔 osview-mac-decisions。
 // 2026-12-13 M5（Mac17,3）的「ane 0」中斷頻道在 IOReportCopyAllChannels 列得出來，但 CopyChannelsInGroup 拿不到、
 //   用全部頻道硬訂也失敗（ANE 疑似搬進 exclave，IORegistry 有 ANEExclaveProxy）。改用 PMP「AF BW」的 ANE0 RD+WR：
-//   閒置每 100 ms 是 0，Vision 分類負載下穩定約 494（≈ 4940/秒），所以 AneSample 加了 source。
+//   閒置是 0，Vision 分類負載下約每秒 4400（PMP 頻寬計數器的取樣頻率，等於「一直在讀寫」），所以 AneSample 加了 source。
 //   PMP 讀取慢（約 12 ms），由感測器執行緒每秒讀一次，M5 的 ANE 數字是每秒更新。
 // 2026-12-13 加入 BatterySample（AppleSmartBattery）。MacBook Air／Pro（Mac17,3）實測：mAh 欄位只在巢狀的
 //   BatteryData 字典裡、頂層沒有 Temperature，所以溫度改讀 SMC TB0T～TB2T；剩餘時間 65535 代表「估算中」。
