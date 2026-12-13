@@ -110,10 +110,13 @@ fn main() {
         disks: vec![DiskSample {
             index: 0, model: "APPLE SSD AP0512Z".into(), active: 3.0, avg_response_ms: 0.4, read_bps: 1.2e6, write_bps: 3.4e5,
             capacity: 494_384_795_648, volume_used: Some(13_000_000_000), volume_free: Some(217_000_000_000), internal: true, temp: Some(43.8),
+            smart: Some(SmartInfo { critical_warning: 0, temp_c: Some(31.0), available_spare: 100, spare_threshold: 99, percent_used: 1,
+                bytes_read: 12_400_000_000_000, bytes_written: 6_800_000_000_000, power_cycles: 412, power_on_hours: 1830, unsafe_shutdowns: 4,
+                media_errors: 0, error_log_entries: 0 }),
         }],
         nics: vec![NicSample {
             key: "en0".into(), name: "乙太網路".into(), kind: NicKind::Ethernet, send_bps: 44_500.0, recv_bps: 48_000.0,
-            ipv4: Some("192.168.1.23".into()), ipv6: Some("2001:db8::1c2".into()), link_speed: 1_000_000_000, mac: "a1:b2:c3:d4:e5:f6".into(),
+            ipv4: Some("192.168.1.23".into()), ipv6: Some("2001:db8::1c2".into()), link_speed: 1_000_000_000, mac: "a1:b2:c3:d4:e5:f6".into(), wifi: None,
         }],
         gpu: Some(GpuSample {
             usage: 27.0, renderer: 27.0, tiler: 3.0, memory_used: 805_076_992, memory_alloc: 4_239_343_616, mhz: Some(763.0),

@@ -29,8 +29,16 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, disk: &DiskSample, frac: f32) {
     if disk.internal {
         spec.push(("SSD 溫度".to_string(), format::temp1(disk.temp)));
     }
+    if let Some(h) = &disk.smart {
+        spec.push(("累計讀取".to_string(), format::capacity(h.bytes_read)));
+        spec.push(("通電時數".to_string(), format!("{} 小時", h.power_on_hours)));
+        spec.push(("開機次數".to_string(), h.power_cycles.to_string()));
+        spec.push(("不正常關機".to_string(), h.unsafe_shutdowns.to_string()));
+    }
     let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
-    let bottom_h = 52f32.max(spec_h);
+    // 有 SMART 時統計數字多一排（健康度）
+    let stat_rows: f32 = if disk.smart.is_some() { 2.0 } else { 1.0 };
+    let bottom_h = (stat_rows * 66.0 - 14.0).max(spec_h);
     let charts_bottom = a.bottom - bottom_h - 24.0;
     let avail = charts_bottom - y - 22.0 - 18.0 - 22.0;
     let h1 = avail * 0.56;
@@ -58,13 +66,33 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, disk: &DiskSample, frac: f32) {
 
     let bottom_top = a.bottom - bottom_h;
     let spec_box = gfx::spec_table(c, a.right, bottom_top + (bottom_h - spec_h) / 2.0, &spec);
-    let items = [
+    let mut items = vec![
         StatItem::new("使用中時間", format!("{:.0}%", disk.active)).glow(Some(with_alpha(theme::DISK, 0.5))),
         StatItem::new("平均回應時間", format!("{:.1} ms", disk.avg_response_ms)),
         StatItem::new("讀取速度", format::rate(disk.read_bps)).color(theme::DISK),
         StatItem::new("寫入速度", format::rate(disk.write_bps)).color(theme::DISK_WRITE),
     ];
-    pagekit::stat_grid(c, a.left, bottom_top + (bottom_h - 52.0) / 2.0, spec_box.left - 32.0 - a.left, 4, 66.0, &items, 24.0);
+    if let Some(h) = &disk.smart {
+        let (status, color) = health_status(h);
+        items.push(StatItem::new("SSD 健康", status).color(color));
+        items.push(StatItem::new("已用壽命", format!("{}%", h.percent_used)).note("廠商估計"));
+        items.push(StatItem::new("備用空間", format!("{}%", h.available_spare)).note(format!("低於 {}% 會警告", h.spare_threshold)));
+        items.push(StatItem::new("累計寫入", format::capacity(h.bytes_written)));
+    }
+    let grid_h = stat_rows * 66.0 - 14.0;
+    pagekit::stat_grid(c, a.left, bottom_top + (bottom_h - grid_h) / 2.0, spec_box.left - 32.0 - a.left, 4, 66.0, &items, 24.0);
+}
+
+/// 【行為】SMART 的整體判斷：有嚴重警告、媒體錯誤或備用空間低於門檻時「需要注意」（危險色），已用壽命 80% 以上「老化」（警告色），
+///   其他「良好」。
+pub fn health_status(h: &osview_model::SmartInfo) -> (&'static str, skia_safe::Color) {
+    if h.critical_warning != 0 || h.media_errors > 0 || h.available_spare < h.spare_threshold {
+        ("需要注意", theme::DANGER)
+    } else if h.percent_used >= 80 {
+        ("老化", theme::WARN)
+    } else {
+        ("良好", theme::DISK)
+    }
 }
 
 // 歷史曲線的最大值（略過 NaN）；沒有曲線時是 0。

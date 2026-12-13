@@ -15,9 +15,11 @@ mod ports;
 mod procs;
 mod sampler;
 mod sensors;
+mod smart;
 mod smc;
 mod static_info;
 mod sys;
+mod wifi;
 
 pub use osview_model::*;
 pub use sampler::Sampler;

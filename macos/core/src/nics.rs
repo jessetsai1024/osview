@@ -79,6 +79,7 @@ impl NicTracker {
                 key: n.key.clone(),
                 name: n.name.clone(),
                 kind: n.kind,
+                wifi: None, // engine 用感測器執行緒讀的 Wi-Fi 狀態補上
                 send_bps: send,
                 recv_bps: recv,
                 ipv4: n.ipv4.clone(),

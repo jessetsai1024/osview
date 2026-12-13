@@ -9,6 +9,8 @@ use objc2_foundation::NSProcessInfo;
 use crate::battery::BatteryReader;
 use crate::bluetooth::{self, BLUETOOTH_INTERVAL};
 use crate::displays;
+use crate::smart::{self, SMART_INTERVAL};
+use crate::wifi;
 use crate::ioreport::Reporter;
 use crate::pmp::PmpReader;
 use crate::ports;
@@ -16,7 +18,8 @@ use crate::procs::ProcTracker;
 use crate::smc::{Key, Smc};
 use crate::sys;
 use osview_model::{
-    AppsSample, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, DisplayInfo, MediaSample, PortInfo, TempPair, ThermalState,
+    AppsSample, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, DisplayInfo, MediaSample, PortInfo, SmartInfo, TempPair,
+    ThermalState, WifiInfo,
 };
 
 /// 【職責】感測器執行緒某一次讀到的所有慢速資料；讀不到的是 None。
@@ -68,6 +71,10 @@ pub(crate) struct SensorReadings {
     pub media: Option<MediaSample>,
     /// 螢幕（清單約每 15 秒更新，亮度這次讀的）。
     pub displays: Vec<DisplayInfo>,
+    /// 內建 SSD 的 SMART（沿用最近一次，約每分鐘更新）；讀不到時 None。
+    pub smart: Option<SmartInfo>,
+    /// Wi-Fi 連線狀態；沒連時 None。
+    pub wifi: Option<WifiInfo>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -99,6 +106,8 @@ pub(crate) struct SensorHub {
     bluetooth: Mutex<(Option<Instant>, Option<Vec<BluetoothDevice>>)>,
     /// 最近一次讀螢幕清單的時刻與結果。
     displays: Mutex<(Option<Instant>, Vec<DisplayInfo>)>,
+    /// 最近一次讀 SMART 的時刻與結果。
+    smart: Mutex<(Option<Instant>, Option<SmartInfo>)>,
     opened: Mutex<bool>,
     latest: Mutex<Option<Arc<SensorReadings>>>,
 }
@@ -106,7 +115,7 @@ pub(crate) struct SensorHub {
 impl SensorHub {
     /// 建立尚未開啟 SMC 的空殼。
     pub fn new() -> SensorHub {
-        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new((None, true)), procs: Mutex::new(ProcTracker::new()), bluetooth: Mutex::new((None, None)), displays: Mutex::new((None, Vec::new())), opened: Mutex::new(false), latest: Mutex::new(None) }
+        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new((None, true)), procs: Mutex::new(ProcTracker::new()), bluetooth: Mutex::new((None, None)), displays: Mutex::new((None, Vec::new())), smart: Mutex::new((None, None)), opened: Mutex::new(false), latest: Mutex::new(None) }
     }
 
     /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
@@ -178,6 +187,14 @@ impl SensorHub {
             bluetooth: self.bluetooth_now(),
             media: None,
             displays: self.displays_now(),
+            smart: {
+                let mut g = self.smart.lock().unwrap();
+                if g.0.is_none_or(|t| t.elapsed() >= SMART_INTERVAL) {
+                    *g = (Some(Instant::now()), smart::read_smart());
+                }
+                g.1.clone()
+            },
+            wifi: wifi::read_wifi(),
         };
         // 電池的 USB-C 供電清單補上插著的裝置名稱（PortIndex 對上 Port-USB-C@N）
         if let Some(b) = &mut r.battery {

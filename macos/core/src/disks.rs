@@ -125,6 +125,7 @@ impl DiskTracker {
                 volume_free: if d.is_boot { self.volume.map(|v| v.1) } else { None },
                 internal: d.internal,
                 temp: if d.internal { ssd_temp } else { None },
+                smart: None, // engine 用感測器執行緒讀的 SMART 補上（只補內建磁碟）
             });
         }
         out

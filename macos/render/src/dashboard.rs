@@ -320,7 +320,12 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         let peak = both.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
         let max = (format::nice_max(peak as f64 * 8.0, 100_000.0) / 8.0) as f32;
         list.push(SideItem { page: PageRef::new(PageKind::Network, n.key.clone()), name: pages::network::kind_name(n).into(),
-            sub: format!("{}　{}", pages::network::display_name(&n.name), n.key), value: format!("送 {}　收 {}", format::bits(n.send_bps), format::bits(n.recv_bps)),
+            // Wi-Fi 的第二行改成訊號強度，例如「en0　-30 dBm（極佳）」
+            sub: match &n.wifi {
+                Some(w) => format!("{}　{} dBm（{}）", n.key, w.rssi_dbm, w.quality()),
+                None => format!("{}　{}", pages::network::display_name(&n.name), n.key),
+            },
+            value: format!("送 {}　收 {}", format::bits(n.send_bps), format::bits(n.recv_bps)),
             color: theme::NETWORK, history: both, max });
     }
     if let Some(g) = &s.gpu {

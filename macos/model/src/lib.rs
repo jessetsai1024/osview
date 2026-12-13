@@ -295,6 +295,37 @@ pub struct DiskSample {
     pub internal: bool,
     /// SSD 溫度（°C，SMC 的 TH0x）；只有內建磁碟有，讀不到時是 None。
     pub temp: Option<f32>,
+    /// NVMe SMART 健康資料；只有內建磁碟有（約每分鐘更新），讀不到時是 None。
+    pub smart: Option<SmartInfo>,
+}
+
+/// 內建 SSD 的 NVMe SMART 健康資料（IONVMeSMARTInterface，不需權限）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct SmartInfo {
+    /// 嚴重警告位元（0 是沒事；非 0 代表備用空間不足、溫度異常、可靠度下降或唯讀等）。
+    pub critical_warning: u8,
+    /// 溫度（°C，SMART 自己回報的；跟 SMC 的 TH0x 可能略有不同）。
+    pub temp_c: Option<f32>,
+    /// 剩餘備用空間（%）。
+    pub available_spare: u8,
+    /// 備用空間的警告門檻（%）。
+    pub spare_threshold: u8,
+    /// 已用壽命（%，廠商估計，可能超過 100）。
+    pub percent_used: u8,
+    /// 開機以來累計讀取（位元組，SMART 的資料單位 × 512000）。
+    pub bytes_read: u64,
+    /// 累計寫入（位元組）。
+    pub bytes_written: u64,
+    /// 開機次數。
+    pub power_cycles: u64,
+    /// 通電時數。
+    pub power_on_hours: u64,
+    /// 不正常關機次數。
+    pub unsafe_shutdowns: u64,
+    /// 媒體與資料完整性錯誤次數。
+    pub media_errors: u64,
+    /// 錯誤紀錄筆數。
+    pub error_log_entries: u64,
 }
 
 /// 網路介面種類，決定側欄顯示「乙太網路」還是「Wi-Fi」。
@@ -332,6 +363,43 @@ pub struct NicSample {
     pub link_speed: u64,
     /// 硬體位址（MAC），例如「a1:b2:c3:d4:e5:f6」。
     pub mac: String,
+    /// Wi-Fi 連線狀態（只有 Wi-Fi 介面、而且連著網路時有；感測器執行緒每秒更新）。
+    pub wifi: Option<WifiInfo>,
+}
+
+/// Wi-Fi 連線狀態（CoreWLAN）。網路名稱要定位權限，讀不到，所以沒有這個欄位。
+#[derive(Clone, Debug, PartialEq)]
+pub struct WifiInfo {
+    /// 介面名稱，例如 en0。
+    pub interface: String,
+    /// 訊號強度（dBm，越接近 0 越強）。
+    pub rssi_dbm: i32,
+    /// 雜訊（dBm）；讀不到時 None。
+    pub noise_dbm: Option<i32>,
+    /// 協商的傳輸速率（Mbps）；讀不到時 None。
+    pub tx_rate_mbps: Option<f32>,
+    /// 頻道。
+    pub channel: u32,
+    /// 頻段：2.4 GHz、5 GHz、6 GHz。
+    pub band: String,
+    /// 頻道寬度（MHz）；讀不到時 None。
+    pub width_mhz: Option<u32>,
+    /// 標準，例如「Wi-Fi 6（802.11ax）」。
+    pub standard: String,
+    /// 安全性，例如「WPA2 個人」。
+    pub security: String,
+    /// 發射功率（mW）；讀不到時 None。
+    pub tx_power_mw: Option<u32>,
+}
+
+impl WifiInfo {
+    /// 訊噪比（dB）；讀不到雜訊時 None。
+    pub fn snr_db(&self) -> Option<i32> { self.noise_dbm.map(|n| self.rssi_dbm - n) }
+
+    /// 訊號品質的白話：-50 dBm 以上極佳、-60 良好、-70 普通，再低微弱。
+    pub fn quality(&self) -> &'static str {
+        match self.rssi_dbm { r if r >= -50 => "極佳", r if r >= -60 => "良好", r if r >= -70 => "普通", _ => "微弱" }
+    }
 }
 
 /// GPU 一次取樣的狀態。使用率來自 IOAccelerator 的 PerformanceStatistics（不需權限）；

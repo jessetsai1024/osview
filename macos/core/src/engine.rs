@@ -194,13 +194,21 @@ impl Engine {
         let io = self.read_ioreport();
         let cpu = self.sample_cpu(&si, io.as_ref(), sensors);
         let memory = sample_memory(si.memory_total, &mut self.rec);
-        let disks = self.disks.sample(sensors.and_then(|s| s.ssd_temp));
+        let mut disks = self.disks.sample(sensors.and_then(|s| s.ssd_temp));
+        if let Some(d) = disks.iter_mut().find(|d| d.internal) {
+            d.smart = sensors.and_then(|s| s.smart.clone());
+        }
         for d in &disks {
             self.rec.push(keys::disk_active(d.index), d.active);
             self.rec.push(keys::disk_read(d.index), d.read_bps as f32);
             self.rec.push(keys::disk_write(d.index), d.write_bps as f32);
         }
-        let nics = self.nics.sample();
+        let mut nics = self.nics.sample();
+        if let Some(w) = sensors.and_then(|s| s.wifi.as_ref()) {
+            if let Some(n) = nics.iter_mut().find(|n| n.key == w.interface) {
+                n.wifi = Some(w.clone());
+            }
+        }
         for n in &nics {
             self.rec.push(keys::nic_send(&n.key), n.send_bps as f32);
             self.rec.push(keys::nic_recv(&n.key), n.recv_bps as f32);
