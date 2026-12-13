@@ -1,6 +1,6 @@
 //! 整個內容區（標題列以下）的畫面：背景、左側裝置清單（含迷你即時圖）、右側目前選取的頁面。從 Windows Rust 版移植，
-//! 側欄換成 Mac 的十類：CPU、App 排行、記憶體、記憶體頻寬（讀得到 PMP 時）、磁碟、網路、GPU、Neural Engine、
-//! 功耗與散熱、電池（只有筆電有）。
+//! 側欄換成 Mac 的十一類：CPU、App 排行、記憶體、記憶體頻寬（讀得到 PMP 時）、磁碟、網路、GPU、Neural Engine、
+//! 功耗與散熱、電池（只有筆電有）、連接埠。
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -48,6 +48,8 @@ pub enum PageKind {
     Power,
     /// 電池頁（只有筆電有）。
     Battery,
+    /// 連接埠頁（讀得到 IOPort 時）。
+    Ports,
 }
 
 /// 指向某一頁：種類加識別字（磁碟是編號字串，網卡是 BSD 名稱，其他為空字串）。
@@ -193,6 +195,7 @@ impl Dashboard {
             PageKind::Battery => {
                 if let Some(b) = &s.battery { pages::battery::draw(c, a, s, b, frac) }
             }
+            PageKind::Ports => pages::ports::draw(c, a, s),
         }
     }
 
@@ -250,7 +253,7 @@ impl Dashboard {
 fn hist(s: &Snapshot, key: &str) -> Option<Vec<f32>> { s.history(key).map(<[f32]>::to_vec) }
 
 /// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、App 排行、記憶體、記憶體頻寬、各顆磁碟、各張網卡、GPU、
-///   Neural Engine、功耗與散熱、電池。App 排行、記憶體頻寬、GPU 與 Neural Engine 讀不到時、沒有電池時不列。給 --dump 決定要畫哪幾頁用。
+///   Neural Engine、功耗與散熱、電池、連接埠。App 排行、記憶體頻寬、GPU、Neural Engine、連接埠讀不到時、沒有電池時不列。給 --dump 決定要畫哪幾頁用。
 pub fn page_list(s: &Snapshot) -> Vec<PageRef> {
     build_items(s).into_iter().map(|i| i.page).collect()
 }
@@ -327,9 +330,9 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
     }
     if let Some(a) = &s.ane {
         let h = hist(s, keys::ANE_ACTIVITY);
-        let max = pages::ane::scale(h.as_deref());
+        let max = pages::ane::scale(a, h.as_deref());
         list.push(SideItem { page: PageRef::new(PageKind::Ane, ""), name: "Neural Engine".into(), sub: s.static_info.cpu.name.clone(),
-            value: format!("{:.0} {}（{}）", a.per_sec, a.unit(), if a.busy() { "運作中" } else { "閒置" }),
+            value: format!("{}（{}）", a.text(), if a.busy() { "運作中" } else { "閒置" }),
             color: theme::NPU, history: h, max });
     }
     let p = &s.power;
@@ -345,6 +348,18 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             sub: format!("{:.0}%　{}", b.percent, pages::battery::state_name(b.state)), value,
             color: theme::BATTERY, history: hist(s, keys::BATTERY_PERCENT), max: 100.0 });
     }
+    if !s.ports.is_empty() {
+        let connected = s.ports.iter().filter(|p| p.connected).count();
+        // 第三行：插著的裝置與充電器，例如「MagSafe 3 充電・iPhone」
+        let mut what: Vec<String> = s.ports.iter().filter(|p| p.power_in.is_some()).map(|p| format!("{} 充電", pages::ports::port_title(p))).collect();
+        what.extend(s.ports.iter().flat_map(|p| p.devices.iter().map(|d| d.name.clone())));
+        let h = hist(s, keys::PORTS_OUT);
+        let peak = h.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
+        list.push(SideItem { page: PageRef::new(PageKind::Ports, ""), name: "連接埠".into(),
+            sub: format!("已連接 {connected}／{}", s.ports.len()),
+            value: if what.is_empty() { "沒有接東西".to_string() } else { what.join("・") },
+            color: pages::ports::COLOR, history: h, max: format::nice_max(peak as f64 * 1.2, 5.0) as f32 });
+    }
     list
 }
 
@@ -357,6 +372,7 @@ fn accent_of(p: &PageRef) -> Color {
         PageKind::Gpu => theme::GPU,
         PageKind::Power => theme::POWER,
         PageKind::Battery => theme::BATTERY,
+        PageKind::Ports => pages::ports::COLOR,
         PageKind::Cpu => theme::P_CORE,
         PageKind::Apps => pages::apps::COLOR,
     }

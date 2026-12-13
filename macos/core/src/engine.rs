@@ -207,11 +207,11 @@ impl Engine {
         }
         let gpu = self.sample_gpu(io.as_ref(), sensors);
         // ANE：主訂閱的 ane 0 中斷次數（M4）優先，沒有時用感測器執行緒每秒讀的 PMP 記憶體取樣數（M5）
-        let irq = io.as_ref().and_then(|r| r.ane_per_sec).map(|v| AneSample { per_sec: v, source: AneSource::Interrupts });
-        let traffic = sensors.and_then(|s| s.ane_traffic_per_sec).map(|v| AneSample { per_sec: v, source: AneSource::MemoryTraffic });
+        let irq = io.as_ref().and_then(|r| r.ane_per_sec).map(|v| AneSample { activity: v, source: AneSource::Interrupts });
+        let traffic = sensors.and_then(|s| s.ane_active_percent).map(|v| AneSample { activity: v, source: AneSource::ActiveTime });
         let ane = irq.or(traffic);
         if let Some(a) = &ane {
-            self.rec.push_str(keys::ANE_ACTIVITY, a.per_sec);
+            self.rec.push_str(keys::ANE_ACTIVITY, a.activity);
         }
         let power = PowerSample {
             system_w: sensors.and_then(|s| s.system_w),
@@ -244,7 +244,11 @@ impl Engine {
         if let Some(a) = &apps {
             self.rec.push_str(keys::APPS_ENERGY, a.energy_total_w);
         }
+        let ports = sensors.map(|s| s.ports.clone()).unwrap_or_default();
         let battery = sensors.and_then(|s| s.battery.clone());
+        if let Some(b) = &battery {
+            self.rec.push_str(keys::PORTS_OUT, b.ports.iter().map(|p| p.watts).sum());
+        }
         if let Some(b) = &battery {
             let w = b.power_w();
             self.rec.push_str(keys::BATTERY_PERCENT, b.percent);
@@ -267,6 +271,7 @@ impl Engine {
             battery,
             bandwidth,
             apps,
+            ports,
             history: Arc::new(history),
         }
     }

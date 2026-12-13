@@ -74,7 +74,7 @@ impl DisplaySmoother {
             g.temp = self.t("gpu.temp", g.temp);
         }
         if let Some(a) = &mut out.ane {
-            a.per_sec = self.f("ane.activity", a.per_sec);
+            a.activity = self.f("ane.activity", a.activity);
         }
         let p = &mut out.power;
         p.system_w = self.n("power.system", p.system_w);

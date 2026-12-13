@@ -49,7 +49,7 @@ pub mod keys {
     pub const GPU_FREQ: &str = "gpu.freq";
     /// GPU 使用中記憶體（位元組）。
     pub const GPU_MEMORY: &str = "gpu.mem";
-    /// Neural Engine 活動量（每秒次數，單位依 AneSample::source）。
+    /// Neural Engine 活動量（每秒中斷次數或活動時間 %，依 AneSample::source）。
     pub const ANE_ACTIVITY: &str = "ane.activity";
     /// 整機功耗（瓦）。
     pub const POWER_SYSTEM: &str = "power.system";
@@ -71,6 +71,8 @@ pub mod keys {
     pub const BATTERY_CHARGE: &str = "battery.charge";
     /// 電池放電功率（瓦；沒在放電時 0）。
     pub const BATTERY_DRAIN: &str = "battery.drain";
+    /// 各 USB-C 埠對外供電合計（瓦；沒有電池資料的機型沒有這條）。
+    pub const PORTS_OUT: &str = "ports.out";
     /// 讀得到的行程 CPU 能耗合計（瓦）。
     pub const APPS_ENERGY: &str = "apps.energy";
     /// DRAM 讀寫總頻寬（GB/s）。
@@ -131,6 +133,8 @@ pub struct Snapshot {
     pub bandwidth: Option<BandwidthSample>,
     /// 各 App 的資源用量；還沒有兩次讀值時是 None。每秒更新一次。
     pub apps: Option<AppsSample>,
+    /// 實體連接埠（USB-C、MagSafe 等），依種類與編號排序；讀不到時是空的。每秒更新一次。
+    pub ports: Vec<PortInfo>,
     /// 各項指標的歷史曲線，鍵見 keys 模組。查不到的鍵代表該指標不存在。
     pub history: Arc<HashMap<String, Arc<[f32]>>>,
 }
@@ -343,26 +347,35 @@ pub struct GpuSample {
 pub enum AneSource {
     /// IOReport「ane 0」的中斷次數（M4 等）：閒置 0，跑 AI 時每秒數百到上千。
     Interrupts,
-    /// IOReport PMP「AF BW」的 ANE0 RD+WR 有流量的取樣數（M5，ane 0 訂閱不到時）：閒置 0，最多約每秒 4400（PMP 的取樣頻率）。
-    MemoryTraffic,
+    /// 有在讀寫記憶體的時間比例（%，M5，ane 0 訂閱不到時）：IOReport PMP「AF BW」的 ANE0 RD+WR 有流量的取樣數
+    /// ÷ PMP 每秒取樣次數（約 4400）。閒置 0%，一直在跑時接近 100%。不等於使用率（Apple 不公開）。
+    ActiveTime,
 }
 
-/// Neural Engine 一次取樣的狀態。Apple 不公開使用率，這裡只有活動量：每秒次數，意義見 source。
+/// Neural Engine 一次取樣的狀態。Apple 不公開使用率，這裡只有活動量，意義見 source。
 #[derive(Clone, Debug)]
 pub struct AneSample {
-    /// 每秒活動次數（中斷次數或記憶體存取取樣數，見 source）。
-    pub per_sec: f32,
+    /// 活動量：Interrupts 時是每秒中斷次數，ActiveTime 時是有在讀寫記憶體的時間比例（0～100 %）。
+    pub activity: f32,
     /// 數字的來源。
     pub source: AneSource,
 }
 
 impl AneSample {
-    /// 是否在運作（每秒至少 1 次）。
-    pub fn busy(&self) -> bool { self.per_sec >= 1.0 }
+    /// 是否在運作（每秒至少 1 次中斷，或至少 1% 時間在讀寫記憶體）。
+    pub fn busy(&self) -> bool { self.activity >= 1.0 }
 
-    /// 數字的單位：中斷是「次/秒」、記憶體取樣是「取樣/秒」。
+    /// 數字的單位：中斷是「次/秒」、活動時間是「%」。
     pub fn unit(&self) -> &'static str {
-        match self.source { AneSource::Interrupts => "次/秒", AneSource::MemoryTraffic => "取樣/秒" }
+        match self.source { AneSource::Interrupts => "次/秒", AneSource::ActiveTime => "%" }
+    }
+
+    /// 帶單位的字樣：「120 次/秒」或「98%」。
+    pub fn text(&self) -> String {
+        match self.source {
+            AneSource::Interrupts => format!("{:.0} 次/秒", self.activity),
+            AneSource::ActiveTime => format!("{:.0}%", self.activity),
+        }
     }
 }
 
@@ -468,6 +481,49 @@ pub struct PortPower {
     pub limit_w: Option<f32>,
     /// 插在這個埠上的 USB 裝置名稱（例如「iPhone」；接 Hub 時會有好幾個）；認不出來時是空的。
     pub devices: Vec<String>,
+}
+
+/// 一個實體連接埠的狀態（IORegistry 的 IOPort）。
+#[derive(Clone, Debug)]
+pub struct PortInfo {
+    /// 埠的識別字（IORegistry 的 Description，例如「Port-USB-C@2」「Port-MagSafe 3@1」）。
+    pub id: String,
+    /// 種類，例如「USB-C」「MagSafe 3」。
+    pub kind: String,
+    /// 同種類裡的編號（USB-C 1、USB-C 2…；USB-C 的編號就是電池 PowerOutDetails 的 PortIndex）。
+    pub number: u32,
+    /// 是否有東西接著。
+    pub connected: bool,
+    /// 正在用的傳輸（USB2、USB3、DisplayPort、CIO＝Thunderbolt／USB4），不含 CC。
+    pub transports: Vec<String>,
+    /// 這個埠支援的傳輸，不含 CC。
+    pub supported: Vec<String>,
+    /// 接著充電器時協商出的規格；沒有時 None。
+    pub power_in: Option<PowerContract>,
+    /// 插在這個埠上的 USB 裝置（接 Hub 時是 Hub 底下的裝置）。
+    pub devices: Vec<UsbDevice>,
+}
+
+/// 充電器協商出的供電規格（USB-PD 的 WinningPowerSourceOption）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerContract {
+    /// 最大功率（瓦）。
+    pub watts: f32,
+    /// 電壓（伏特）。
+    pub volts: f32,
+    /// 最大電流（安培）。
+    pub amps: f32,
+}
+
+/// 一個 USB 裝置。
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsbDevice {
+    /// 名稱，例如「iPhone」。
+    pub name: String,
+    /// 廠商，例如「Apple Inc.」；讀不到時空字串。
+    pub vendor: String,
+    /// 連線速度（位元/秒，480000000 是 USB 2.0 高速）；讀不到時 0。
+    pub speed_bps: u64,
 }
 
 /// 一個 App（同一個 .app 底下的所有行程合併；不在 .app 裡的行程各自一筆）這段時間的資源用量。

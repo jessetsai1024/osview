@@ -70,9 +70,9 @@ pub(crate) struct PmpReading {
 }
 
 impl PmpReading {
-    /// Neural Engine 這段時間每秒有流量的取樣次數（ANE0 單元）；沒有這個單元時 None。
-    pub fn ane_ticks_per_sec(&self) -> Option<f32> {
-        self.units.iter().find(|u| u.name == "ANE0").map(|u| u.ticks_per_sec)
+    /// Neural Engine 這段時間有在讀寫記憶體的時間比例（%，ANE0 有流量的取樣數 ÷ 取樣頻率，最多 100）；沒有這個單元時 None。
+    pub fn ane_active_percent(&self) -> Option<f32> {
+        self.units.iter().find(|u| u.name == "ANE0").map(|u| (u.ticks_per_sec as f64 / TICKS_PER_SEC * 100.0).min(100.0) as f32)
     }
 }
 

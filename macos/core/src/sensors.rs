@@ -9,10 +9,11 @@ use objc2_foundation::NSProcessInfo;
 use crate::battery::BatteryReader;
 use crate::ioreport::Reporter;
 use crate::pmp::PmpReader;
+use crate::ports;
 use crate::procs::ProcTracker;
 use crate::smc::{Key, Smc};
 use crate::sys;
-use osview_model::{AppsSample, BandwidthSample, BandwidthUnit, BatterySample, TempPair, ThermalState};
+use osview_model::{AppsSample, BandwidthSample, BandwidthUnit, BatterySample, PortInfo, TempPair, ThermalState};
 
 /// 【職責】感測器執行緒某一次讀到的所有慢速資料；讀不到的是 None。
 #[derive(Clone, Debug)]
@@ -49,12 +50,14 @@ pub(crate) struct SensorReadings {
     pub threads: Option<u32>,
     /// 電池（溫度已從 SMC 補上）；沒有電池時 None。
     pub battery: Option<BatterySample>,
-    /// Neural Engine 每秒記憶體存取取樣數（只在訂不到 ane 0 中斷的晶片，例如 M5）；其他晶片或第一次讀時 None。
-    pub ane_traffic_per_sec: Option<f32>,
+    /// Neural Engine 有在讀寫記憶體的時間比例（%，只在訂不到 ane 0 中斷的晶片，例如 M5）；其他晶片或第一次讀時 None。
+    pub ane_active_percent: Option<f32>,
     /// 記憶體頻寬（PMP）；沒有 PMP 或第一次讀時 None。
     pub bandwidth: Option<BandwidthSample>,
     /// 各 App 用量；第一次讀時 None。
     pub apps: Option<AppsSample>,
+    /// 實體連接埠；讀不到時空的。
+    pub ports: Vec<PortInfo>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -154,16 +157,26 @@ impl SensorHub {
             processes,
             threads,
             battery: self.battery.lock().unwrap().as_ref().and_then(BatteryReader::read),
-            ane_traffic_per_sec: None,
+            ane_active_percent: None,
             bandwidth: None,
             apps: self.procs.lock().unwrap().sample(),
+            ports: ports::read_ports(),
         };
+        // 電池的 USB-C 供電清單補上插著的裝置名稱（PortIndex 對上 Port-USB-C@N）
+        if let Some(b) = &mut r.battery {
+            for p in &mut b.ports {
+                let id = format!("Port-USB-C@{}", p.index);
+                if let Some(port) = r.ports.iter().find(|q| q.id == id) {
+                    p.devices = port.devices.iter().map(|d| d.name.clone()).collect();
+                }
+            }
+        }
         {
             let mut pmp = self.pmp.lock().unwrap();
             let irq = pmp.1;
             if let Some(p) = pmp.0.as_mut().and_then(PmpReader::sample) {
                 if !irq {
-                    r.ane_traffic_per_sec = p.ane_ticks_per_sec();
+                    r.ane_active_percent = p.ane_active_percent();
                 }
                 r.bandwidth = p.total_gbps.map(|total_gbps| BandwidthSample {
                     total_gbps,

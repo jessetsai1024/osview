@@ -75,7 +75,7 @@ fn main() {
             s.gpu.as_ref().map_or(f32::NAN, |g| g.usage),
             s.gpu.as_ref().and_then(|g| g.mhz).unwrap_or(f32::NAN),
             s.gpu.as_ref().and_then(|g| g.power_w).unwrap_or(f32::NAN),
-            s.ane.as_ref().map_or(f32::NAN, |a| a.per_sec),
+            s.ane.as_ref().map_or(f32::NAN, |a| a.activity),
             s.power.system_w.unwrap_or(f32::NAN),
             s.cpu.power_w.unwrap_or(f32::NAN),
             s.power.fan_rpm,

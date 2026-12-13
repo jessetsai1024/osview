@@ -160,43 +160,12 @@ impl BatteryReader {
                 volts: get("ConfiguredVoltage").unwrap_or(0).max(0) as f32 / 1000.0,
                 amps: get("Current").unwrap_or(0).max(0) as f32 / 1000.0,
                 limit_w: get("PDPowermW").filter(|w| *w > 0).map(|w| w as f32 / 1000.0),
-                devices: Vec::new(),
+                devices: Vec::new(), // sensors.rs 依 ports.rs 讀到的埠補上
             });
         });
         out.sort_by_key(|p| p.index);
-        if !out.is_empty() {
-            let devices = usb_devices_by_port();
-            for p in &mut out {
-                p.devices = devices.iter().filter(|(i, _)| *i == p.index).map(|(_, n)| n.clone()).collect();
-            }
-        }
         out
     }
-}
-
-/// 【行為】列出每個 USB 裝置插在哪個 USB-C 埠：（埠編號, 裝置名稱）。從裝置往上找 UsbIOPort 屬性
-///   （XHCI 的埠節點才有，值是「…/Port-USB-C@2」這種路徑），取 @ 後面的數字；Hub 本身不列，只列 Hub 底下的裝置。
-fn usb_devices_by_port() -> Vec<(u32, String)> {
-    let name_key = CFString::new("USB Product Name");
-    let class_key = CFString::new("bDeviceClass");
-    let mut out = Vec::new();
-    for dev in services("IOUSBHostDevice") {
-        // bDeviceClass 9 是 Hub
-        if cf_i64(dev.property(&class_key).get()) == Some(9) {
-            continue;
-        }
-        let Some(name) = cf_string(dev.property(&name_key).get()).filter(|n| !n.is_empty()) else { continue };
-        let Some(path) = cf_string(dev.search_parents("UsbIOPort").get()) else { continue };
-        if let Some(port) = port_number(&path) {
-            out.push((port, name));
-        }
-    }
-    out
-}
-
-/// 「…/Port-USB-C@2」取出 2；格式不對時 None。
-fn port_number(path: &str) -> Option<u32> {
-    path.rsplit('/').next()?.strip_prefix("Port-USB-C@")?.parse().ok()
 }
 
 /// 電流若被存成 32 位元無號數（負值變成 42 億多），轉回有號；本來就是 64 位元有號的值不變。
@@ -213,12 +182,6 @@ mod tests {
         assert_eq!(signed32(-1200), -1200);
         assert_eq!(signed32(1500), 1500);
         assert_eq!(signed32(u32::MAX as i64 - 1199), -1200);
-    }
-
-    #[test]
-    fn port_number_from_usb_io_port_path() {
-        assert_eq!(port_number("IOService:/AppleARMPE/arm-io@10F00000/hpm1@A/AppleHPMDeviceHALType3@A/Port-USB-C@2"), Some(2));
-        assert_eq!(port_number("IOService:/foo/Port-MagSafe@1"), None);
     }
 }
 

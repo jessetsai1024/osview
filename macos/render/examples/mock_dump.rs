@@ -82,6 +82,7 @@ fn main() {
     h.insert(keys::BATTERY_DRAIN.into(), Arc::from(vec![0.0f32; n]));
     h.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 6.0, 2.0, 20.0));
     h.insert(keys::APPS_ENERGY.into(), series(&mut rng, n, 0.9, 0.2, 2.0));
+    h.insert(keys::PORTS_OUT.into(), series(&mut rng, n, 6.5, 0.3, 1.0));
     h.insert(keys::BW_READ.into(), series(&mut rng, n, 3.6, 1.2, 12.0));
     h.insert(keys::BW_WRITE.into(), series(&mut rng, n, 2.4, 0.8, 8.0));
     h.insert(keys::bw_unit("EACC0"), series(&mut rng, n, 2.6, 0.8, 4.0));
@@ -115,7 +116,7 @@ fn main() {
             usage: 27.0, renderer: 27.0, tiler: 3.0, memory_used: 805_076_992, memory_alloc: 4_239_343_616, mhz: Some(763.0),
             power_w: Some(0.42), temp: Some(TempPair { avg: 50.5, max: 53.3 }),
         }),
-        ane: Some(AneSample { per_sec: 0.0, source: AneSource::Interrupts }),
+        ane: Some(AneSample { activity: 0.0, source: AneSource::Interrupts }),
         power: PowerSample {
             system_w: Some(6.6), fan_rpm: Some(1000.0), fan_min: Some(1000.0), fan_max: Some(4900.0),
             memory_temp: Some(TempPair { avg: 44.9, max: 48.5 }), thermal: ThermalState::Nominal,
@@ -141,6 +142,16 @@ fn main() {
             ],
             readable: 614, total: 939, others_cpu_percent: Some(9.6), energy_total_w: 0.98,
         }),
+        ports: vec![
+            PortInfo { id: "Port-MagSafe 3@1".into(), kind: "MagSafe 3".into(), number: 1, connected: true, transports: vec![],
+                supported: vec![], power_in: Some(PowerContract { watts: 96.0, volts: 20.0, amps: 4.8 }), devices: vec![] },
+            PortInfo { id: "Port-USB-C@1".into(), kind: "USB-C".into(), number: 1, connected: true, transports: vec!["USB3".into(), "DisplayPort".into()],
+                supported: vec!["USB2".into(), "USB3".into(), "CIO".into(), "DisplayPort".into()], power_in: None,
+                devices: vec![UsbDevice { name: "USB3.1 Hub 上的 SD 讀卡機".into(), vendor: "Realtek".into(), speed_bps: 5_000_000_000 }] },
+            PortInfo { id: "Port-USB-C@2".into(), kind: "USB-C".into(), number: 2, connected: true, transports: vec!["USB2".into()],
+                supported: vec!["USB2".into(), "USB3".into(), "CIO".into(), "DisplayPort".into()], power_in: None,
+                devices: vec![UsbDevice { name: "iPhone".into(), vendor: "Apple Inc.".into(), speed_bps: 480_000_000 }] },
+        ],
         bandwidth: Some(BandwidthSample {
             total_gbps: 6.2, read_gbps: Some(3.7), write_gbps: Some(2.5), total_clipped: false,
             units: vec![
@@ -242,8 +253,9 @@ fn main() {
     let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
     std::fs::write(dir.join("SidebarCrowded.png"), data.as_bytes()).unwrap();
 
-    let desktop = Snapshot { battery: None, bandwidth: None, apps: None, ..(*snap).clone() };
+    let desktop = Snapshot { battery: None, bandwidth: None, apps: None, ports: Vec::new(), ..(*snap).clone() };
     let pages = dashboard::page_list(&desktop);
     assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Battery), "沒有電池時不該列電池頁");
     assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Bandwidth), "沒有 PMP 時不該列記憶體頻寬頁");
+    assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Ports), "讀不到連接埠時不該列連接埠頁");
 }
