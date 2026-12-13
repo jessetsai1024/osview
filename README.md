@@ -13,11 +13,22 @@ MacBook 上會多一頁「電池」：電量、充電狀態、充放電功率、
 各 USB-C 埠對外供電的瓦數（沒有電池的機型不顯示）。「記憶體頻寬」頁讀 PMP 的頻寬計數器（私有，每秒更新）：DRAM 讀寫總量，
 以及 CPU 叢集、GPU、Neural Engine 等各單元送出的流量。「App 排行」依 CPU 能耗列出自己的 App（同一個 .app 的 Helper 合併），
 附 CPU、記憶體與磁碟讀寫；root 與其他使用者的行程讀不到細節，合計成一列。「連接埠」列出每個 USB-C 與 MagSafe 埠：
-連線狀態、正在用的傳輸（USB 2／3、DisplayPort、Thunderbolt）、充電器協商規格、對外供電與插著的 USB 裝置。
+連線狀態、正在用的傳輸（USB 2／3、DisplayPort、Thunderbolt）、充電器協商規格、對外供電與插著的 USB 裝置，
+下方是已連線藍牙裝置的電量（AirPods 的左右耳與充電盒，讀 system_profiler，約每 15 秒更新）。
 
 | 記憶體 | GPU | 功耗與散熱 |
 |---|---|---|
 | ![macOS 記憶體頁](docs/screenshots/macos-memory.png) | ![macOS GPU 頁](docs/screenshots/macos-gpu.png) | ![macOS 功耗與散熱頁](docs/screenshots/macos-power.png) |
+
+後來加的四頁（用 `render/examples/mock_dump.rs` 的假資料畫的，App 名稱與數字是示意）：
+
+| 電池 | 記憶體頻寬 |
+|---|---|
+| ![macOS 電池頁](docs/screenshots/macos-battery.png) | ![macOS 記憶體頻寬頁](docs/screenshots/macos-bandwidth.png) |
+
+| App 排行 | 連接埠 |
+|---|---|
+| ![macOS App 排行頁](docs/screenshots/macos-apps.png) | ![macOS 連接埠頁](docs/screenshots/macos-ports.png) |
 
 **Windows 版**（Intel 處理器、NVIDIA 顯示卡）：
 
