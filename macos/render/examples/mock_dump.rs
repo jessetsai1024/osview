@@ -81,6 +81,7 @@ fn main() {
     h.insert(keys::BATTERY_CHARGE.into(), series(&mut rng, n, 24.0, 3.0, 6.0));
     h.insert(keys::BATTERY_DRAIN.into(), Arc::from(vec![0.0f32; n]));
     h.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 6.0, 2.0, 20.0));
+    h.insert(keys::APPS_ENERGY.into(), series(&mut rng, n, 0.9, 0.2, 2.0));
     h.insert(keys::BW_READ.into(), series(&mut rng, n, 3.6, 1.2, 12.0));
     h.insert(keys::BW_WRITE.into(), series(&mut rng, n, 2.4, 0.8, 8.0));
     h.insert(keys::bw_unit("EACC0"), series(&mut rng, n, 2.6, 0.8, 4.0));
@@ -129,6 +130,16 @@ fn main() {
                 PortPower { index: 1, watts: 4.6, volts: 9.0, amps: 0.51, limit_w: Some(15.0), devices: Vec::new() },
                 PortPower { index: 2, watts: 1.87, volts: 5.0, amps: 0.364, limit_w: Some(15.0), devices: vec!["iPhone".into()] },
             ],
+        }),
+        apps: Some(AppsSample {
+            apps: vec![
+                AppUsage { name: "Visual Studio Code".into(), processes: 14, cpu_percent: 23.4, energy_w: 0.62, memory: 1_900_000_000, disk_read_bps: 0.0, disk_write_bps: 41_000.0 },
+                AppUsage { name: "Safari".into(), processes: 9, cpu_percent: 12.1, energy_w: 0.31, memory: 2_400_000_000, disk_read_bps: 120_000.0, disk_write_bps: 8_000.0 },
+                AppUsage { name: "OSView".into(), processes: 1, cpu_percent: 14.0, energy_w: 0.019, memory: 245_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0 },
+                AppUsage { name: "Music".into(), processes: 2, cpu_percent: 1.2, energy_w: 0.008, memory: 310_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0 },
+                AppUsage { name: "Finder".into(), processes: 1, cpu_percent: 0.3, energy_w: 0.002, memory: 180_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0 },
+            ],
+            readable: 614, total: 939, others_cpu_percent: Some(9.6), energy_total_w: 0.98,
         }),
         bandwidth: Some(BandwidthSample {
             total_gbps: 6.2, read_gbps: Some(3.7), write_gbps: Some(2.5), total_clipped: false,
@@ -208,7 +219,17 @@ fn main() {
     let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
     std::fs::write(dir.join("BandwidthClipped.png"), data.as_bytes()).unwrap();
 
-    let desktop = Snapshot { battery: None, bandwidth: None, ..(*snap).clone() };
+    // App 排行：還沒有任何 App（清單空的）
+    let empty = Arc::new(Snapshot { apps: Some(AppsSample { apps: Vec::new(), readable: 0, total: 0, others_cpu_percent: None, energy_total_w: 0.0 }), ..(*snap).clone() });
+    let mut surface = surfaces::raster_n32_premul(((width * scale) as i32, (height * scale) as i32)).unwrap();
+    surface.canvas().scale((scale, scale));
+    let mut dash = Dashboard::new();
+    dash.selected = dashboard::PageRef::new(dashboard::PageKind::Apps, "");
+    dash.draw(surface.canvas(), Size::new(width, height), Some(&empty), empty.time);
+    let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
+    std::fs::write(dir.join("AppsEmpty.png"), data.as_bytes()).unwrap();
+
+    let desktop = Snapshot { battery: None, bandwidth: None, apps: None, ..(*snap).clone() };
     let pages = dashboard::page_list(&desktop);
     assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Battery), "沒有電池時不該列電池頁");
     assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Bandwidth), "沒有 PMP 時不該列記憶體頻寬頁");

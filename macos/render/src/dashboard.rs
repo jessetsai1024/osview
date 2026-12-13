@@ -1,6 +1,6 @@
 //! 整個內容區（標題列以下）的畫面：背景、左側裝置清單（含迷你即時圖）、右側目前選取的頁面。從 Windows Rust 版移植，
-//! 側欄換成 Mac 的九類：CPU、記憶體、記憶體頻寬（讀得到 PMP 時）、磁碟、網路、GPU、Neural Engine、功耗與散熱、
-//! 電池（只有筆電有）。
+//! 側欄換成 Mac 的十類：CPU、App 排行、記憶體、記憶體頻寬（讀得到 PMP 時）、磁碟、網路、GPU、Neural Engine、
+//! 功耗與散熱、電池（只有筆電有）。
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -26,6 +26,8 @@ const LIST_PAD_X: f32 = 10.0;
 pub enum PageKind {
     /// CPU 頁。
     Cpu,
+    /// App 排行頁（有兩次讀值之後）。
+    Apps,
     /// 記憶體頁。
     Memory,
     /// 記憶體頻寬頁（讀得到 PMP 時）。
@@ -164,6 +166,9 @@ impl Dashboard {
         let id = &self.selected.id;
         match self.selected.kind {
             PageKind::Cpu => pages::cpu::draw(c, a, s, frac),
+            PageKind::Apps => {
+                if let Some(apps) = &s.apps { pages::apps::draw(c, a, s, apps) }
+            }
             PageKind::Memory => pages::memory::draw(c, a, s, frac),
             PageKind::Bandwidth => {
                 if let Some(b) = &s.bandwidth { pages::bandwidth::draw(c, a, s, b, frac) }
@@ -234,8 +239,8 @@ impl Dashboard {
 
 fn hist(s: &Snapshot, key: &str) -> Option<Vec<f32>> { s.history(key).map(<[f32]>::to_vec) }
 
-/// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、記憶體、記憶體頻寬、各顆磁碟、各張網卡、GPU、Neural Engine、
-///   功耗與散熱、電池。記憶體頻寬、GPU 與 Neural Engine 讀不到時、沒有電池時不列。給 --dump 決定要畫哪幾頁用。
+/// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、App 排行、記憶體、記憶體頻寬、各顆磁碟、各張網卡、GPU、
+///   Neural Engine、功耗與散熱、電池。App 排行、記憶體頻寬、GPU 與 Neural Engine 讀不到時、沒有電池時不列。給 --dump 決定要畫哪幾頁用。
 pub fn page_list(s: &Snapshot) -> Vec<PageRef> {
     build_items(s).into_iter().map(|i| i.page).collect()
 }
@@ -253,6 +258,16 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             history: hist(s, keys::CPU_TOTAL),
             max: 100.0,
         },
+    ];
+    if let Some(a) = &s.apps {
+        let h = hist(s, keys::APPS_ENERGY);
+        let peak = h.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
+        let sub = a.apps.first().map_or(String::new(), |t| format!("{}　{}", t.name, pages::apps::energy_text(t.energy_w)));
+        list.push(SideItem { page: PageRef::new(PageKind::Apps, ""), name: "App 排行".into(), sub,
+            value: format!("CPU 能耗合計 {}", pages::apps::energy_text(a.energy_total_w)),
+            color: pages::apps::COLOR, history: h, max: format::nice_max(peak as f64 * 1.1, 1.0) as f32 });
+    }
+    list.extend([
         SideItem {
             page: PageRef::new(PageKind::Memory, ""),
             name: "記憶體".into(),
@@ -262,7 +277,7 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             history: hist(s, keys::MEMORY_PERCENT),
             max: 100.0,
         },
-    ];
+    ]);
     if let Some(b) = &s.bandwidth {
         let h = hist(s, keys::BW_TOTAL);
         let max = pages::bandwidth::scale(&[h.as_deref()], 10.0);
@@ -333,6 +348,7 @@ fn accent_of(p: &PageRef) -> Color {
         PageKind::Power => theme::POWER,
         PageKind::Battery => theme::BATTERY,
         PageKind::Cpu => theme::P_CORE,
+        PageKind::Apps => pages::apps::COLOR,
     }
 }
 

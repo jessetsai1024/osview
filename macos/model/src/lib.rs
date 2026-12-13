@@ -71,6 +71,8 @@ pub mod keys {
     pub const BATTERY_CHARGE: &str = "battery.charge";
     /// 電池放電功率（瓦；沒在放電時 0）。
     pub const BATTERY_DRAIN: &str = "battery.drain";
+    /// 讀得到的行程 CPU 能耗合計（瓦）。
+    pub const APPS_ENERGY: &str = "apps.energy";
     /// DRAM 讀寫總頻寬（GB/s）。
     pub const BW_TOTAL: &str = "bw.total";
     /// DRAM 讀取頻寬（GB/s）。
@@ -127,6 +129,8 @@ pub struct Snapshot {
     pub battery: Option<BatterySample>,
     /// 記憶體頻寬；讀不到 PMP 時是 None。每秒更新一次。
     pub bandwidth: Option<BandwidthSample>,
+    /// 各 App 的資源用量；還沒有兩次讀值時是 None。每秒更新一次。
+    pub apps: Option<AppsSample>,
     /// 各項指標的歷史曲線，鍵見 keys 模組。查不到的鍵代表該指標不存在。
     pub history: Arc<HashMap<String, Arc<[f32]>>>,
 }
@@ -462,6 +466,40 @@ pub struct PortPower {
     pub limit_w: Option<f32>,
     /// 插在這個埠上的 USB 裝置名稱（例如「iPhone」；接 Hub 時會有好幾個）；認不出來時是空的。
     pub devices: Vec<String>,
+}
+
+/// 一個 App（同一個 .app 底下的所有行程合併；不在 .app 裡的行程各自一筆）這段時間的資源用量。
+#[derive(Clone, Debug)]
+pub struct AppUsage {
+    /// App 名稱（.app 的名字，或行程名稱）。
+    pub name: String,
+    /// 行程數。
+    pub processes: u32,
+    /// CPU 使用率（%，100 = 一顆核心，同活動監視器）。
+    pub cpu_percent: f32,
+    /// CPU 能耗（瓦，rusage 的 ri_energy_nj；只算 CPU，不含 GPU、螢幕）。
+    pub energy_w: f32,
+    /// 記憶體（位元組，phys_footprint，同活動監視器的「記憶體」欄）。
+    pub memory: u64,
+    /// 磁碟讀取（位元組/秒）。
+    pub disk_read_bps: f64,
+    /// 磁碟寫入（位元組/秒）。
+    pub disk_write_bps: f64,
+}
+
+/// 各 App 的資源用量（proc_pid_rusage，不需權限，但只讀得到自己的行程）；感測器執行緒每秒讀一次。
+#[derive(Clone, Debug)]
+pub struct AppsSample {
+    /// App，依 CPU 能耗由高到低；只留前段與記憶體用最多的幾個。
+    pub apps: Vec<AppUsage>,
+    /// 讀得到的行程數。
+    pub readable: u32,
+    /// 全部行程數。
+    pub total: u32,
+    /// 讀不到的行程（root、其他使用者）合計的 CPU 使用率（%，整機 − 讀得到的合計）；算不出來時 None。
+    pub others_cpu_percent: Option<f32>,
+    /// 讀得到的行程 CPU 能耗合計（瓦）。
+    pub energy_total_w: f32,
 }
 
 /// 某個單元一次取樣的記憶體頻寬。

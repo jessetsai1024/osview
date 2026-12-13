@@ -1,4 +1,4 @@
-//! 每秒更新一次的慢速資料：SMC 的溫度、功耗、風扇，系統熱狀態，電池，PMP 的記憶體頻寬，以及處理程序與執行緒數。
+//! 每秒更新一次的慢速資料：SMC 的溫度、功耗、風扇，系統熱狀態，電池，PMP 的記憶體頻寬，各 App 用量，以及處理程序與執行緒數。
 //! 由感測器執行緒讀，取樣執行緒只拿最近一份結果、不等它。
 
 use std::sync::{Arc, Mutex};
@@ -9,9 +9,10 @@ use objc2_foundation::NSProcessInfo;
 use crate::battery::BatteryReader;
 use crate::ioreport::Reporter;
 use crate::pmp::PmpReader;
+use crate::procs::ProcTracker;
 use crate::smc::{Key, Smc};
 use crate::sys;
-use osview_model::{BandwidthSample, BandwidthUnit, BatterySample, TempPair, ThermalState};
+use osview_model::{AppsSample, BandwidthSample, BandwidthUnit, BatterySample, TempPair, ThermalState};
 
 /// 【職責】感測器執行緒某一次讀到的所有慢速資料；讀不到的是 None。
 #[derive(Clone, Debug)]
@@ -50,6 +51,8 @@ pub(crate) struct SensorReadings {
     pub ane_traffic_per_sec: Option<f32>,
     /// 記憶體頻寬（PMP）；沒有 PMP 或第一次讀時 None。
     pub bandwidth: Option<BandwidthSample>,
+    /// 各 App 用量；第一次讀時 None。
+    pub apps: Option<AppsSample>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -75,6 +78,7 @@ pub(crate) struct SensorHub {
     battery: Mutex<Option<BatteryReader>>,
     /// PMP 頻寬訂閱與「這台訂不訂得到 ane 0 中斷」（訂得到時 ANE 不用 PMP 的數字）。
     pmp: Mutex<(Option<PmpReader>, bool)>,
+    procs: Mutex<ProcTracker>,
     opened: Mutex<bool>,
     latest: Mutex<Option<Arc<SensorReadings>>>,
 }
@@ -82,7 +86,7 @@ pub(crate) struct SensorHub {
 impl SensorHub {
     /// 建立尚未開啟 SMC 的空殼。
     pub fn new() -> SensorHub {
-        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new((None, true)), opened: Mutex::new(false), latest: Mutex::new(None) }
+        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new((None, true)), procs: Mutex::new(ProcTracker::new()), opened: Mutex::new(false), latest: Mutex::new(None) }
     }
 
     /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
@@ -148,6 +152,7 @@ impl SensorHub {
             battery: self.battery.lock().unwrap().as_ref().and_then(BatteryReader::read),
             ane_traffic_per_sec: None,
             bandwidth: None,
+            apps: self.procs.lock().unwrap().sample(),
         };
         {
             let mut pmp = self.pmp.lock().unwrap();

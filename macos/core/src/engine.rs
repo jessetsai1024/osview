@@ -240,6 +240,10 @@ impl Engine {
                 self.rec.push(keys::bw_unit(&u.name), u.gbps);
             }
         }
+        let apps = sensors.and_then(|s| s.apps.clone());
+        if let Some(a) = &apps {
+            self.rec.push_str(keys::APPS_ENERGY, a.energy_total_w);
+        }
         let battery = sensors.and_then(|s| s.battery.clone());
         if let Some(b) = &battery {
             let w = b.power_w();
@@ -262,6 +266,7 @@ impl Engine {
             power,
             battery,
             bandwidth,
+            apps,
             history: Arc::new(history),
         }
     }
