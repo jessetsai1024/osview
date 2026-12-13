@@ -9,5 +9,5 @@ core-foundation.workspace = true
 core-foundation-sys.workspace = true
 libc = "0.2"
 objc2 = "0.5"
-objc2-foundation = { version = "0.2", features = ["NSProcessInfo"] }
+objc2-foundation = { version = "0.2", features = ["NSProcessInfo", "NSString"] }
 serde_json.workspace = true
