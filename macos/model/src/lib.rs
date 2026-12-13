@@ -53,7 +53,7 @@ pub mod keys {
     pub const ANE_ACTIVITY: &str = "ane.activity";
     /// 整機功耗（瓦）。
     pub const POWER_SYSTEM: &str = "power.system";
-    /// CPU 功耗（瓦，推測值）。
+    /// CPU 功耗（瓦，SMC 估計值）。
     pub const POWER_CPU: &str = "power.cpu";
     /// GPU 功耗（瓦）。
     pub const POWER_GPU: &str = "power.gpu";
@@ -184,8 +184,10 @@ pub struct CpuSample {
     pub p_temp: Option<TempPair>,
     /// 節能核心溫度（平均與最高，°C）。
     pub e_temp: Option<TempPair>,
-    /// CPU 功耗（瓦）；來自 SMC 的 PHPC，是推測值。
+    /// CPU 功耗（瓦）；來自 SMC 的 PHPS（M5 用忙迴圈校正過），沒有時退回 PHPC（M4 原本用的、推測值）。
     pub power_w: Option<f32>,
+    /// power_w 讀的 SMC 鍵名（"PHPS" 或 "PHPC"）；讀不到時 None。
+    pub power_key: Option<&'static str>,
 }
 
 /// 一組感測器的平均與最高溫度（°C）。

@@ -359,6 +359,7 @@ impl Engine {
             p_temp,
             e_temp,
             power_w,
+            power_key: sensors.and_then(|s| s.cpu_w_key),
         }
     }
 

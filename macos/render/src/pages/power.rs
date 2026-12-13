@@ -39,7 +39,7 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
         ("風扇範圍".to_string(), fan_range),
         ("記憶體溫度".to_string(), format::temp1(p.memory_temp.map(|t| t.avg))),
         ("SSD 溫度".to_string(), format::temp1(s.disks.iter().find(|d| d.internal).and_then(|d| d.temp))),
-        ("CPU 功耗來源".to_string(), "SMC（推測值）".to_string()),
+        ("CPU 功耗來源".to_string(), s.cpu.power_key.map_or("—".to_string(), |k| format!("SMC {k}"))),
     ];
     let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
     let gauge_size = 150.0;
@@ -102,7 +102,7 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
     };
     let stats = [
         StatItem::new("整機功耗", format::watts(p.system_w)).glow(Some(with_alpha(theme::POWER, 0.5))),
-        StatItem::new("CPU 功耗", format::watts(s.cpu.power_w)).note("推測值"),
+        StatItem::new("CPU 功耗", format::watts(s.cpu.power_w)).note(s.cpu.power_key.map_or(String::new(), |k| format!("SMC {k}"))),
         StatItem::new("GPU 功耗", format::watts(s.gpu.as_ref().and_then(|g| g.power_w))),
         StatItem::new("風扇", format::rpm(p.fan_rpm)).note(fan_note),
         StatItem::new("效能核心溫度", format::temp1(s.cpu.p_temp.map(|t| t.avg))).note(s.cpu.p_temp.map(|t| format!("最高 {:.1} °C", t.max)).unwrap_or_default()),

@@ -31,8 +31,10 @@ pub(crate) struct SensorReadings {
     pub ssd_temp: Option<f32>,
     /// 整機功耗（瓦，PSTR）。
     pub system_w: Option<f32>,
-    /// CPU 功耗（瓦，PHPC，推測值）。
+    /// CPU 功耗（瓦，SMC 的 PHPS，沒有時退回 PHPC）。
     pub cpu_w: Option<f32>,
+    /// cpu_w 讀的是哪個 SMC 鍵（"PHPS" 或 "PHPC"）；兩個都沒有時 None。
+    pub cpu_w_key: Option<&'static str>,
     /// 風扇目前轉速（rpm）；沒有風扇時 None。
     pub fan_rpm: Option<f32>,
     /// 風扇最低轉速（rpm）。
@@ -65,7 +67,8 @@ struct SmcState {
     battery: Vec<Key>,
     ssd: Option<Key>,
     pstr: Option<Key>,
-    phpc: Option<Key>,
+    /// CPU 功耗鍵與它的名字：優先 PHPS（M5 校正過），沒有時 PHPC（M4 原本用的）。
+    cpu: Option<(Key, &'static str)>,
     fan: Option<(Key, Option<Key>, Option<Key>)>,
 }
 
@@ -118,7 +121,7 @@ impl SensorHub {
         let state = SmcState {
             ssd: smc.key("TH0x"),
             pstr: smc.key("PSTR"),
-            phpc: smc.key("PHPC"),
+            cpu: smc.key("PHPS").map(|k| (k, "PHPS")).or_else(|| smc.key("PHPC").map(|k| (k, "PHPC"))),
             fan,
             p,
             e,
@@ -143,6 +146,7 @@ impl SensorHub {
             ssd_temp: None,
             system_w: None,
             cpu_w: None,
+            cpu_w_key: None,
             fan_rpm: None,
             fan_min: None,
             fan_max: None,
@@ -190,7 +194,10 @@ impl SensorHub {
             }
             r.ssd_temp = read(&s.ssd).filter(|t| (1.0..=130.0).contains(t));
             r.system_w = read(&s.pstr).filter(|w| *w >= 0.0);
-            r.cpu_w = read(&s.phpc).filter(|w| *w >= 0.0);
+            if let Some((k, name)) = &s.cpu {
+                r.cpu_w = s.smc.read_key(k).map(|v| v as f32).filter(|w| *w >= 0.0);
+                r.cpu_w_key = Some(name);
+            }
             if let Some((ac, mn, mx)) = &s.fan {
                 r.fan_rpm = s.smc.read_key(ac).map(|v| v as f32);
                 r.fan_min = read(mn);
@@ -229,6 +236,9 @@ fn thermal_state() -> ThermalState {
 // AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
 // 2026-12-10 M4 Mac mini 實測：Tp 39 個、Te 16 個、Tg 18 個、Tm 3 個感測器落在 10～130 °C；PSTR 是整機（約 16 W 閒置），
 //   PHPC 推測是 CPU（閒置約 1.6 W）。PDTR 是 DC 輸入，數字跟 PSTR 對不起來，沒用。
+// 2026-12-13 M5（Mac17,3）的 PHPC 不是 CPU：效能核心跑滿時一直約 0.05 W。用忙迴圈校正後改讀 PHPS（＝PZC0）：
+//   閒置 0.28，1／4／10 個執行緒時 3.8／11.1／12.7 W，跟那些行程的 ri_energy_nj 合計（2.8／10.2／11.8 W）差 0.5～0.9 W。
+//   PP0b 像是只算效能核心叢集（加開節能核心仍停在 8.7）。M4 有沒有 PHPS、意義是否相同沒驗證。
 // 2026-12-13 PMP（記憶體頻寬，以及 M5 的 ANE 活動量）在這條執行緒讀：PMP 每讀一次約 12 毫秒，放進取樣執行緒的
 //   主訂閱會讓每次 IOReport 從約 4 毫秒變 16 毫秒。所以這些曲線是每秒一格，跟溫度一樣。
 // 2026-12-10 SMC 只在這條執行緒讀（列鍵＋每秒約 80 次呼叫）；取樣執行緒絕不碰 SMC，否則 30 次/秒會被拖慢。

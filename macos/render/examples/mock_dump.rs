@@ -97,7 +97,7 @@ fn main() {
         cpu: CpuSample {
             total: 18.0, per_core: per_core.to_vec(), core_mhz: Some(mhz.to_vec()), p_cluster_mhz: Some(1900.0), e_cluster_mhz: Some(2060.0),
             processes: 1041, threads: Some(5301), load_avg: [2.97, 2.87, 2.59], uptime: Duration::from_secs(3 * 86400 + 21 * 3600 + 34 * 60),
-            p_temp: Some(TempPair { avg: 58.6, max: 62.2 }), e_temp: Some(TempPair { avg: 54.6, max: 59.8 }), power_w: Some(2.2),
+            p_temp: Some(TempPair { avg: 58.6, max: 62.2 }), e_temp: Some(TempPair { avg: 54.6, max: 59.8 }), power_w: Some(2.2), power_key: Some("PHPS"),
         },
         memory: MemorySample {
             total: 24 * gb, app: (9.7 * gb as f64) as u64, wired: (3.7 * gb as f64) as u64, compressed: (4.7 * gb as f64) as u64,
@@ -228,6 +228,19 @@ fn main() {
     dash.draw(surface.canvas(), Size::new(width, height), Some(&empty), empty.time);
     let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
     std::fs::write(dir.join("AppsEmpty.png"), data.as_bytes()).unwrap();
+
+    // 側欄項目太多（再加三張網卡、一顆外接磁碟）時，最小視窗高度（內容區 720）下要全部塞得進去
+    let mut crowded = (*snap).clone();
+    for k in ["en5", "en7", "bridge0"] {
+        crowded.nics.push(NicSample { key: k.into(), ..snap.nics[0].clone() });
+    }
+    crowded.disks.push(DiskSample { index: 4, internal: false, model: "Samsung T7".into(), ..snap.disks[0].clone() });
+    let mut surface = surfaces::raster_n32_premul(((1240.0 * scale) as i32, (720.0 * scale) as i32)).unwrap();
+    surface.canvas().scale((scale, scale));
+    let mut dash = Dashboard::new();
+    dash.draw(surface.canvas(), Size::new(1240.0, 720.0), Some(&Arc::new(crowded)), snap.time);
+    let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
+    std::fs::write(dir.join("SidebarCrowded.png"), data.as_bytes()).unwrap();
 
     let desktop = Snapshot { battery: None, bandwidth: None, apps: None, ..(*snap).clone() };
     let pages = dashboard::page_list(&desktop);

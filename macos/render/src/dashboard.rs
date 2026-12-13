@@ -17,6 +17,10 @@ use crate::theme::{self, with_alpha, Face};
 use crate::format;
 
 const ITEM_HEIGHT: f32 = 56.0;
+/// 項目太多放不下時，每項最矮縮到這個高度（只剩名稱與第二行）。
+const MIN_ITEM_HEIGHT: f32 = 38.0;
+/// 每項高度低於這個值時不畫第三行（數值）。
+const THREE_LINE_HEIGHT: f32 = 52.0;
 const ITEM_GAP: f32 = 4.0;
 const LIST_TOP: f32 = 14.0;
 const LIST_PAD_X: f32 = 10.0;
@@ -201,9 +205,13 @@ impl Dashboard {
         c.draw_line((theme::SIDEBAR_WIDTH - 0.5, 0.0), (theme::SIDEBAR_WIDTH - 0.5, size.height), &p);
 
         self.hit_rects.clear();
+        // 項目太多時（例如多張網卡、多顆磁碟）一起變矮，讓全部塞進視窗高度；側欄不能捲動
+        let n = items.len().max(1) as f32;
+        let item_h = ((size.height - LIST_TOP - 8.0) / n - ITEM_GAP).clamp(MIN_ITEM_HEIGHT, ITEM_HEIGHT);
+        let three_lines = item_h >= THREE_LINE_HEIGHT;
         let mut y = LIST_TOP;
         for it in items {
-            let r = Rect::new(LIST_PAD_X, y, theme::SIDEBAR_WIDTH - LIST_PAD_X, y + ITEM_HEIGHT);
+            let r = Rect::new(LIST_PAD_X, y, theme::SIDEBAR_WIDTH - LIST_PAD_X, y + item_h);
             self.hit_rects.push((r, it.page.clone()));
             if it.page == self.selected {
                 gfx::fill_round(c, r, 10.0, with_alpha(it.color, 0.10));
@@ -217,7 +225,7 @@ impl Dashboard {
                 gfx::fill_round(c, r, 10.0, with_alpha(theme::WHITE, 0.05));
             }
 
-            let spark = Rect::new(r.left + 12.0, r.top + 8.0, r.left + 12.0 + 64.0, r.top + 8.0 + 40.0);
+            let spark = Rect::new(r.left + 12.0, r.top + 8.0, r.left + 12.0 + 64.0, r.bottom - 8.0);
             gfx::fill_round(c, spark, 4.0, with_alpha(theme::BLACK, 0.35));
             gfx::stroke_round(c, spark, 4.0, with_alpha(it.color, 0.35), 1.0);
             gfx::series(c, spark.with_inset((1.0, 1.0)), it.history.as_deref(), it.max, it.color, frac,
@@ -225,14 +233,16 @@ impl Dashboard {
 
             let tx = spark.right + 12.0;
             let tw = r.right - 8.0 - tx;
-            gfx::text(c, &ellipsize(&it.name, 15.0, Face::Ui, tw), tx, r.top + 4.0, 15.0, theme::TEXT_STRONG, Face::Ui, TextAlign::Left);
+            // 兩行模式時名稱與第二行一起往中間靠
+            let ty = if three_lines { r.top + 4.0 } else { r.top + (item_h - 36.0) / 2.0 };
+            gfx::text(c, &ellipsize(&it.name, 15.0, Face::Ui, tw), tx, ty, 15.0, theme::TEXT_STRONG, Face::Ui, TextAlign::Left);
             let sub_face = face_for(&it.sub, false);
-            gfx::text(c, &ellipsize(&it.sub, 12.0, sub_face, tw), tx, r.top + 24.0, 12.0, theme::TEXT_DIM, sub_face, TextAlign::Left);
-            if !it.value.is_empty() {
+            gfx::text(c, &ellipsize(&it.sub, 12.0, sub_face, tw), tx, ty + 20.0, 12.0, theme::TEXT_DIM, sub_face, TextAlign::Left);
+            if three_lines && !it.value.is_empty() {
                 let vf = face_for(&it.value, false);
                 gfx::text(c, &ellipsize(&it.value, 12.0, vf, tw), tx, r.top + 39.0, 12.0, theme::TEXT_SOFT, vf, TextAlign::Left);
             }
-            y += ITEM_HEIGHT + ITEM_GAP;
+            y += item_h + ITEM_GAP;
         }
     }
 }
