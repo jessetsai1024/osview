@@ -294,6 +294,8 @@ pub enum NicKind {
     Ethernet,
     /// 無線網路。
     WiFi,
+    /// iPhone／iPad 用 USB 分享的網路（系統設定裡的「iPhone USB」）。
+    Hotspot,
     /// 其他種類。
     Other,
 }
@@ -555,8 +557,12 @@ pub struct AppUsage {
     pub name: String,
     /// 行程數。
     pub processes: u32,
+    /// CPU 的數字（CPU、CPU 能耗、記憶體、磁碟）讀不讀得到；root 與其他使用者的行程只有 GPU，這時是 false。
+    pub cpu_known: bool,
     /// CPU 使用率（%，100 = 一顆核心，同活動監視器）。
     pub cpu_percent: f32,
+    /// GPU 使用率（%，100 = 整顆 GPU；GPU 驅動程式記的各用戶端 GPU 時間，root 行程也讀得到）。
+    pub gpu_percent: f32,
     /// CPU 能耗（瓦，rusage 的 ri_energy_nj；只算 CPU，不含 GPU、螢幕）。
     pub energy_w: f32,
     /// 記憶體（位元組，phys_footprint，同活動監視器的「記憶體」欄）。
@@ -570,7 +576,7 @@ pub struct AppUsage {
 /// 各 App 的資源用量（proc_pid_rusage，不需權限，但只讀得到自己的行程）；感測器執行緒每秒讀一次。
 #[derive(Clone, Debug)]
 pub struct AppsSample {
-    /// App，依 CPU 能耗由高到低；只留前段與記憶體用最多的幾個。
+    /// App，依 CPU 能耗由高到低；只留前段與記憶體、GPU 用最多的幾個。
     pub apps: Vec<AppUsage>,
     /// 讀得到的行程數。
     pub readable: u32,

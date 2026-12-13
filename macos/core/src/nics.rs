@@ -225,8 +225,12 @@ fn sc_interfaces() -> HashMap<String, ScInfo> {
         }
         let name = cf_to_string(unsafe { SCNetworkInterfaceGetLocalizedDisplayName(iface) });
         let ty = cf_to_string(unsafe { SCNetworkInterfaceGetInterfaceType(iface) });
+        // iPhone／iPad 的 USB 網路共享在 SystemConfiguration 裡是乙太網路，名稱是「iPhone USB」「iPad USB」
+        let hotspot = name.starts_with("iPhone") || name.starts_with("iPad");
         let kind = if ty == wifi {
             NicKind::WiFi
+        } else if ty == ether && hotspot {
+            NicKind::Hotspot
         } else if ty == ether {
             NicKind::Ethernet
         } else {

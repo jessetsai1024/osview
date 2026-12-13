@@ -11,12 +11,12 @@ use crate::theme::{self, with_alpha, Face};
 
 /// 【行為】畫 nic 這張網卡的整頁；frac 給曲線平滑捲動用。
 pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, nic: &NicSample, frac: f32) {
-    let y = pagekit::header(c, a, kind_name(nic.kind), &format!("{}（{}）", display_name(&nic.name), nic.key));
+    let y = pagekit::header(c, a, kind_name(nic), &format!("{}（{}）", display_name(&nic.name), nic.key));
 
     let speed = if nic.link_speed > 0 { format::bits(nic.link_speed as f64 / 8.0) } else { "—".to_string() };
     let spec: Vec<(String, String)> = vec![
         ("介面名稱".to_string(), nic.key.clone()),
-        ("連線類型".to_string(), kind_name(nic.kind).to_string()),
+        ("連線類型".to_string(), kind_name(nic).to_string()),
         ("連線速度".to_string(), speed),
         ("MAC 位址".to_string(), if nic.mac.is_empty() { "—".to_string() } else { nic.mac.clone() }),
         ("IPv4 位址".to_string(), nic.ipv4.clone().unwrap_or_else(|| "—".to_string())),
@@ -67,9 +67,15 @@ pub fn display_name(name: &str) -> String {
     }
 }
 
-/// 【行為】網卡種類的顯示名稱：乙太網路、Wi-Fi，其他種類顯示「網路」。
-pub fn kind_name(kind: NicKind) -> &'static str {
-    match kind { NicKind::Ethernet => "乙太網路", NicKind::WiFi => "Wi-Fi", NicKind::Other => "網路" }
+/// 【行為】網卡種類的顯示名稱：乙太網路、Wi-Fi、iPhone 熱點（名稱是 iPad 開頭時 iPad 熱點），其他種類顯示「網路」。
+pub fn kind_name(nic: &NicSample) -> &'static str {
+    match nic.kind {
+        NicKind::Ethernet => "乙太網路",
+        NicKind::WiFi => "Wi-Fi",
+        NicKind::Hotspot if nic.name.starts_with("iPad") => "iPad 熱點",
+        NicKind::Hotspot => "iPhone 熱點",
+        NicKind::Other => "網路",
+    }
 }
 
 // 歷史曲線的最大值（略過 NaN）；沒有曲線時是 0。

@@ -1,10 +1,17 @@
 //! 各 App 的資源用量：列出所有行程，讀 proc_pid_rusage（rusage_info_v6）的 CPU 時間、CPU 能耗、記憶體與磁碟讀寫，
 //! 跟上一次算差值，依 App 合併（同一個 .app 底下的 Helper 算在一起）。只讀得到自己的行程；root 與其他使用者的
 //! 行程（WindowServer、kernel_task 等）回 EPERM，它們的 CPU 用量用「整機 CPU − 讀得到的合計」估。
+//! GPU 另外從 IOAccelerator 底下各用戶端的 AppUsage（accumulatedGPUTime，奈秒）算，root 行程也讀得到。
 
 use std::collections::HashMap;
 use std::time::Instant;
 
+use core_foundation::string::CFString;
+use core_foundation_sys::array::{CFArrayGetTypeID, CFArrayRef};
+use core_foundation_sys::base::CFGetTypeID;
+use core_foundation_sys::dictionary::CFDictionaryRef;
+
+use crate::ffi::*;
 use crate::sys;
 use osview_model::{AppUsage, AppsSample};
 
@@ -47,6 +54,8 @@ pub(crate) struct ProcTracker {
     /// （pid, 啟動時刻）→ App 名稱；pid 被重用時啟動時刻不同，會重新查。
     names: HashMap<(i32, u64), String>,
     prev_ticks: Vec<[u64; 4]>,
+    /// 上一次各 pid 的 GPU 時間合計（奈秒）。
+    prev_gpu: HashMap<i32, u64>,
     last: Option<Instant>,
     /// mach 時間單位換奈秒的比例（numer / denom）。
     ns_per_tick: f64,
@@ -60,7 +69,7 @@ impl ProcTracker {
         let mut tb = libc::mach_timebase_info { numer: 0, denom: 0 };
         unsafe { libc::mach_timebase_info(&mut tb) };
         let ns_per_tick = if tb.denom == 0 { 1.0 } else { tb.numer as f64 / tb.denom as f64 };
-        ProcTracker { prev: HashMap::new(), names: HashMap::new(), prev_ticks: Vec::new(), last: None, ns_per_tick }
+        ProcTracker { prev: HashMap::new(), names: HashMap::new(), prev_ticks: Vec::new(), prev_gpu: HashMap::new(), last: None, ns_per_tick }
     }
 
     /// 【行為】讀一次所有行程，回傳跟上一次之間各 App 的用量（App 依 CPU 能耗由高到低，最多 KEEP 個）。
@@ -91,7 +100,9 @@ impl ProcTracker {
             let app = apps.entry(name.clone()).or_insert_with(|| AppUsage {
                 name,
                 processes: 0,
+                cpu_known: true,
                 cpu_percent: 0.0,
+                gpu_percent: 0.0,
                 energy_w: 0.0,
                 memory: 0,
                 disk_read_bps: 0.0,
@@ -110,11 +121,50 @@ impl ProcTracker {
             app.disk_read_bps += cur.read.saturating_sub(p.read) as f64 / secs;
             app.disk_write_bps += cur.write.saturating_sub(p.write) as f64 / secs;
         }
+        // GPU：各 pid 的累計 GPU 時間跟上次比；用戶端關掉時累計會變小，那一段當 0
+        let gpu_now = gpu_time_by_pid();
+        if let Some(secs) = elapsed {
+            for (&pid, (ns, creator)) in &gpu_now {
+                let delta = ns.saturating_sub(self.prev_gpu.get(&pid).copied().unwrap_or(*ns));
+                // 讀不到 rusage 的行程這段沒用 GPU 就不列（系統背景程式很多都有 GPU 用戶端）
+                if delta == 0 && !next.contains_key(&pid) {
+                    continue;
+                }
+                let start = next.get(&pid).map_or(0, |p| p.start);
+                let name = self
+                    .names
+                    .entry((pid, start))
+                    .or_insert_with(|| {
+                        let n = app_name(pid);
+                        if n.starts_with("pid ") { creator.clone() } else { n }
+                    })
+                    .clone();
+                let readable = next.contains_key(&pid);
+                let app = apps.entry(name.clone()).or_insert_with(|| AppUsage {
+                    name,
+                    processes: 0,
+                    cpu_known: false,
+                    cpu_percent: 0.0,
+                    gpu_percent: 0.0,
+                    energy_w: 0.0,
+                    memory: 0,
+                    disk_read_bps: 0.0,
+                    disk_write_bps: 0.0,
+                });
+                if !readable && !app.cpu_known {
+                    app.processes += 1;
+                }
+                app.gpu_percent += (delta as f64 / 1e9 / secs * 100.0) as f32;
+            }
+        }
+        self.prev_gpu = gpu_now.into_iter().map(|(pid, (ns, _))| (pid, ns)).collect();
+
         let prev_ticks = std::mem::replace(&mut self.prev_ticks, ticks);
         self.prev = next;
         self.last = Some(now);
-        // 結束的行程不再查名稱
-        self.names.retain(|(pid, start), _| self.prev.get(pid).is_some_and(|p| p.start == *start));
+        // 結束的行程不再查名稱（讀不到 rusage、只有 GPU 的行程用啟動時刻 0 當鍵）
+        let gpu = &self.prev_gpu;
+        self.names.retain(|(pid, start), _| self.prev.get(pid).is_some_and(|p| p.start == *start) || (*start == 0 && gpu.contains_key(pid)));
         let secs = elapsed?;
 
         // 整機忙碌的核心秒數（tick 是 1/100 秒）減掉讀得到的合計，就是讀不到的行程用掉的
@@ -134,13 +184,16 @@ impl ProcTracker {
 
         let mut list: Vec<AppUsage> = apps.into_values().collect();
         list.sort_by(|a, b| b.energy_w.total_cmp(&a.energy_w).then(b.cpu_percent.total_cmp(&a.cpu_percent)));
-        // 能耗前段之外，記憶體用最多的也留著（畫面的「記憶體用最多」要用）
+        // 能耗前段之外，記憶體與 GPU 用最多的也留著（畫面的「記憶體用最多」「GPU 用最多」要用）
         let mut by_mem: Vec<&AppUsage> = list.iter().collect();
         by_mem.sort_by(|a, b| b.memory.cmp(&a.memory));
-        let mem_top: Vec<String> = by_mem.iter().take(KEEP / 3).map(|a| a.name.clone()).collect();
+        let mut extra: Vec<String> = by_mem.iter().take(KEEP / 4).map(|a| a.name.clone()).collect();
+        let mut by_gpu: Vec<&AppUsage> = list.iter().filter(|a| a.gpu_percent > 0.0).collect();
+        by_gpu.sort_by(|a, b| b.gpu_percent.total_cmp(&a.gpu_percent));
+        extra.extend(by_gpu.iter().take(KEEP / 4).map(|a| a.name.clone()));
         let mut kept: Vec<AppUsage> = Vec::new();
         for a in list {
-            if kept.len() < KEEP - KEEP / 3 || mem_top.contains(&a.name) {
+            if kept.len() < KEEP / 2 || extra.contains(&a.name) {
                 kept.push(a);
             }
         }
@@ -152,6 +205,39 @@ impl ProcTracker {
             energy_total_w: energy_total as f32,
         })
     }
+}
+
+/// 【行為】IOAccelerator 底下各用戶端（例如 AGXDeviceUserClient，未註冊所以要從 GPU 節點往下走）的 GPU 時間，
+///   依 pid 加總：pid → （accumulatedGPUTime 合計，奈秒；IOUserClientCreator 裡的行程名稱，最多 16 字）。
+fn gpu_time_by_pid() -> HashMap<i32, (u64, String)> {
+    let creator_key = CFString::new("IOUserClientCreator");
+    let usage_key = CFString::new("AppUsage");
+    let mut out: HashMap<i32, (u64, String)> = HashMap::new();
+    for accel in services("IOAccelerator") {
+        for client in accel.children(c"IOService") {
+            let usage = client.property(&usage_key);
+            let u = usage.get();
+            if u.is_null() || unsafe { CFGetTypeID(u) != CFArrayGetTypeID() } {
+                continue;
+            }
+            let Some((pid, name)) = cf_string(client.property(&creator_key).get()).as_deref().and_then(parse_creator) else { continue };
+            let mut ns = 0u64;
+            array_for_each(u as CFArrayRef, |d| {
+                if is_dict(d) {
+                    ns += cf_i64(dict_get(d as CFDictionaryRef, "accumulatedGPUTime")).unwrap_or(0).max(0) as u64;
+                }
+            });
+            let e = out.entry(pid).or_insert((0, name));
+            e.0 += ns;
+        }
+    }
+    out
+}
+
+/// 「pid 418, WindowServer」拆成（418, "WindowServer"）。
+fn parse_creator(s: &str) -> Option<(i32, String)> {
+    let (pid, name) = s.strip_prefix("pid ")?.split_once(',')?;
+    Some((pid.trim().parse().ok()?, name.trim().to_string()))
 }
 
 /// 所有行程的 pid（不含 0）。
@@ -212,6 +298,13 @@ mod tests {
         assert_eq!(outermost_app("/usr/libexec/rapportd"), None);
     }
 
+    #[test]
+    fn parses_gpu_client_creator() {
+        assert_eq!(parse_creator("pid 418, WindowServer"), Some((418, "WindowServer".into())));
+        assert_eq!(parse_creator("pid 696, com.apple.dock.e"), Some((696, "com.apple.dock.e".into())));
+        assert_eq!(parse_creator("WindowServer"), None);
+    }
+
     /// 自己這個測試行程一定讀得到；第二次 sample 有結果，讀得到的數量不超過總數。
     #[test]
     fn samples_own_processes() {
@@ -229,4 +322,7 @@ mod tests {
 //   掃一輪 rusage 約 1.3 毫秒、proc_pidpath 約 1.5 毫秒（所以路徑按 pid＋啟動時刻快取）。
 // 2026-12-13 ri_energy_nj 只算 CPU（不含 GPU、螢幕）：效能核心跑滿一顆 2.84 W，背景優先權跑滿一顆節能核心 0.05 W；
 //   讀得到的行程合計常只有零點幾瓦，整機卻 7～8 W，正常。ri_*_time 是 mach 時間單位（這台 125/3），要換算。
+// 2026-12-13 GPU：AGXDeviceUserClient（AGXAcceleratorG17G 的子節點，!registered）的 AppUsage 陣列有 accumulatedGPUTime，
+//   單位是奈秒（各用戶端增量合計／秒數 ≈ PerformanceStatistics 的 Device Utilization：閒置 5.6% vs 5.0%、Metal 滿載 101% vs 95%）。
+//   root 行程（WindowServer）也有。ioreg 文字輸出的屬性順序不固定，別用「上一行的 IOUserClientCreator」配對。
 // #endregion
