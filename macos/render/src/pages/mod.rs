@@ -1,6 +1,7 @@
 //! 右側內容區的各個頁面。每頁一個模組，都只依賴 gfx、pagekit、theme、format 與 Snapshot。
 
 pub mod ane;
+pub mod battery;
 pub mod cpu;
 pub mod disk;
 pub mod gpu;

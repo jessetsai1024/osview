@@ -37,6 +37,8 @@ pub const NPU: Color = rgb(0x5cf2c4);
 pub const GPU: Color = rgb(0x8fd61a);
 /// 功耗與散熱代表色。
 pub const POWER: Color = rgb(0xff8a4c);
+/// 電池代表色。
+pub const BATTERY: Color = rgb(0xf2d64b);
 /// 警告（溫度偏高）。
 pub const WARN: Color = rgb(0xffb347);
 /// 危險（溫度過高）。

@@ -1,5 +1,5 @@
 //! 整個內容區（標題列以下）的畫面：背景、左側裝置清單（含迷你即時圖）、右側目前選取的頁面。從 Windows Rust 版移植，
-//! 側欄換成 Mac 的七類：CPU、記憶體、磁碟、網路、GPU、Neural Engine、功耗與散熱。
+//! 側欄換成 Mac 的八類：CPU、記憶體、磁碟、網路、GPU、Neural Engine、功耗與散熱、電池（只有筆電有）。
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -37,6 +37,8 @@ pub enum PageKind {
     Ane,
     /// 功耗與散熱頁。
     Power,
+    /// 電池頁（只有筆電有）。
+    Battery,
 }
 
 /// 指向某一頁：種類加識別字（磁碟是編號字串，網卡是 BSD 名稱，其他為空字串）。
@@ -173,6 +175,9 @@ impl Dashboard {
                 if let Some(n) = &s.ane { pages::ane::draw(c, a, s, n, frac, time) }
             }
             PageKind::Power => pages::power::draw(c, a, s, frac),
+            PageKind::Battery => {
+                if let Some(b) = &s.battery { pages::battery::draw(c, a, s, b, frac) }
+            }
         }
     }
 
@@ -223,8 +228,8 @@ impl Dashboard {
 
 fn hist(s: &Snapshot, key: &str) -> Option<Vec<f32>> { s.history(key).map(<[f32]>::to_vec) }
 
-/// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、記憶體、各顆磁碟、各張網卡、GPU、Neural Engine、功耗與散熱。
-///   GPU 與 Neural Engine 讀不到時不列。給 --dump 決定要畫哪幾頁用。
+/// 【行為】依快照列出側欄上的所有頁面，順序同側欄：CPU、記憶體、各顆磁碟、各張網卡、GPU、Neural Engine、功耗與散熱、電池。
+///   GPU 與 Neural Engine 讀不到時、沒有電池時不列。給 --dump 決定要畫哪幾頁用。
 pub fn page_list(s: &Snapshot) -> Vec<PageRef> {
     build_items(s).into_iter().map(|i| i.page).collect()
 }
@@ -289,6 +294,13 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
     list.push(SideItem { page: PageRef::new(PageKind::Power, ""), name: "功耗與散熱".into(), sub: format!("整機 {}", format::watts(p.system_w)),
         value: p.fan_rpm.map(|r| format!("風扇 {r:.0} rpm")).unwrap_or_else(|| pages::power::thermal_name(p.thermal).to_string()),
         color: theme::POWER, history: h, max });
+    if let Some(b) = &s.battery {
+        let (label, time) = pages::battery::time_text(b);
+        let value = if b.minutes_to_empty.is_some() || b.minutes_to_full.is_some() { format!("{label} {time}") } else { pages::battery::power_text(b) };
+        list.push(SideItem { page: PageRef::new(PageKind::Battery, ""), name: "電池".into(),
+            sub: format!("{:.0}%　{}", b.percent, pages::battery::state_name(b.state)), value,
+            color: theme::BATTERY, history: hist(s, keys::BATTERY_PERCENT), max: 100.0 });
+    }
     list
 }
 
@@ -300,6 +312,7 @@ fn accent_of(p: &PageRef) -> Color {
         PageKind::Ane => theme::NPU,
         PageKind::Gpu => theme::GPU,
         PageKind::Power => theme::POWER,
+        PageKind::Battery => theme::BATTERY,
         PageKind::Cpu => theme::P_CORE,
     }
 }

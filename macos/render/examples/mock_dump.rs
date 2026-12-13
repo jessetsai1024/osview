@@ -77,6 +77,9 @@ fn main() {
     h.insert(keys::TEMP_E.into(), series(&mut rng, n, 54.6, 1.0, 4.0));
     h.insert(keys::TEMP_GPU.into(), series(&mut rng, n, 50.5, 0.6, 2.0));
     h.insert(keys::FAN.into(), series(&mut rng, n, 1000.0, 0.0, 0.0));
+    h.insert(keys::BATTERY_PERCENT.into(), series(&mut rng, n, 62.0, 0.3, 0.0));
+    h.insert(keys::BATTERY_CHARGE.into(), series(&mut rng, n, 24.0, 3.0, 6.0));
+    h.insert(keys::BATTERY_DRAIN.into(), Arc::from(vec![0.0f32; n]));
 
     let snap = Arc::new(Snapshot {
         window_seconds: MAX_WINDOW_SECONDS as f64,
@@ -109,6 +112,12 @@ fn main() {
             system_w: Some(6.6), fan_rpm: Some(1000.0), fan_min: Some(1000.0), fan_max: Some(4900.0),
             memory_temp: Some(TempPair { avg: 44.9, max: 48.5 }), thermal: ThermalState::Nominal,
         },
+        battery: Some(BatterySample {
+            percent: 62.0, state: ChargeState::Charging, external: true, voltage: 12.61, amperage_ma: 1900.0,
+            remaining_mah: Some(2911), full_mah: Some(4696), design_mah: Some(4629), cycle_count: Some(4), design_cycles: Some(1000),
+            minutes_to_empty: None, minutes_to_full: Some(74), temp: Some(31.2),
+            adapter_name: Some("96W USB-C Power Adapter".into()), adapter_watts: Some(96.0), adapter_input_w: Some(38.4),
+        }),
         history: Arc::new(h),
     });
 
@@ -123,4 +132,34 @@ fn main() {
         let name = format!("{:?}{}.png", page.kind, page.id);
         std::fs::write(dir.join(name), data.as_bytes()).unwrap();
     }
+
+    // 電池頁的另外兩種狀態：用電池（低電量、放電中）與接著電源但未充電；以及沒有電池的機型不列電池頁
+    let mut drain_hist = (*snap.history).clone();
+    drain_hist.insert(keys::BATTERY_PERCENT.into(), series(&mut rng, n, 15.0, 0.3, 0.0));
+    drain_hist.insert(keys::BATTERY_CHARGE.into(), Arc::from(vec![0.0f32; n]));
+    drain_hist.insert(keys::BATTERY_DRAIN.into(), series(&mut rng, n, 9.0, 2.0, 12.0));
+    let base = snap.battery.clone().unwrap();
+    let variants = [
+        ("BatteryDischarging", BatterySample {
+            percent: 15.0, state: ChargeState::Discharging, external: false, amperage_ma: -720.0, minutes_to_full: None, minutes_to_empty: Some(95),
+            adapter_name: None, adapter_watts: None, adapter_input_w: None, ..base.clone()
+        }, drain_hist),
+        ("BatteryNotCharging", BatterySample {
+            percent: 90.0, state: ChargeState::NotCharging, amperage_ma: 0.0, minutes_to_full: None, adapter_name: Some("40W Pwr Adapter 60W Max".into()),
+            adapter_watts: Some(60.0), adapter_input_w: Some(21.7), ..base.clone()
+        }, (*snap.history).clone()),
+    ];
+    for (name, b, hist) in variants {
+        let v = Arc::new(Snapshot { battery: Some(b), history: Arc::new(hist), ..(*snap).clone() });
+        let mut surface = surfaces::raster_n32_premul(((width * scale) as i32, (height * scale) as i32)).unwrap();
+        let canvas = surface.canvas();
+        canvas.scale((scale, scale));
+        let mut dash = Dashboard::new();
+        dash.selected = dashboard::PageRef::new(dashboard::PageKind::Battery, "");
+        dash.draw(canvas, Size::new(width, height), Some(&v), v.time);
+        let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
+        std::fs::write(dir.join(format!("{name}.png")), data.as_bytes()).unwrap();
+    }
+    let desktop = Snapshot { battery: None, ..(*snap).clone() };
+    assert!(dashboard::page_list(&desktop).iter().all(|p| p.kind != dashboard::PageKind::Battery), "沒有電池時不該列電池頁");
 }

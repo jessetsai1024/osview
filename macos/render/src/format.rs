@@ -53,6 +53,15 @@ pub fn watts(w: Option<f32>) -> String {
     }
 }
 
+/// 【行為】分鐘數轉「3 小時 05 分」（不到 1 小時時「42 分」）；None 回傳「—」。
+pub fn minutes(m: Option<u32>) -> String {
+    match m {
+        Some(m) if m >= 60 => format!("{} 小時 {:02} 分", m / 60, m % 60),
+        Some(m) => format!("{m} 分"),
+        None => "—".to_string(),
+    }
+}
+
 /// 【行為】轉速轉「1000 rpm」；None 回傳「—」。
 pub fn rpm(r: Option<f32>) -> String {
     match r { Some(v) => format!("{v:.0} rpm"), None => "—".to_string() }

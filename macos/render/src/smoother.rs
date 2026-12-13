@@ -80,6 +80,13 @@ impl DisplaySmoother {
         p.system_w = self.n("power.system", p.system_w);
         p.fan_rpm = self.n("power.fan", p.fan_rpm);
         p.memory_temp = self.t("power.memtemp", p.memory_temp);
+        if let Some(b) = &mut out.battery {
+            b.percent = self.f("battery.pct", b.percent);
+            b.voltage = self.f("battery.voltage", b.voltage);
+            b.amperage_ma = self.f("battery.amperage", b.amperage_ma);
+            b.temp = self.n("battery.temp", b.temp);
+            b.adapter_input_w = self.n("battery.adapter", b.adapter_input_w);
+        }
         out
     }
 

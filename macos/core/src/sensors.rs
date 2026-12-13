@@ -1,4 +1,4 @@
-//! 每秒更新一次的慢速資料：SMC 的溫度、功耗、風扇，系統熱狀態，以及處理程序與執行緒數。
+//! 每秒更新一次的慢速資料：SMC 的溫度、功耗、風扇，系統熱狀態，電池，以及處理程序與執行緒數。
 //! 由感測器執行緒讀，取樣執行緒只拿最近一份結果、不等它。
 
 use std::sync::{Arc, Mutex};
@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use objc2_foundation::NSProcessInfo;
 
+use crate::battery::BatteryReader;
 use crate::smc::{Key, Smc};
 use crate::sys;
-use osview_model::{TempPair, ThermalState};
+use osview_model::{BatterySample, TempPair, ThermalState};
 
 /// 【職責】感測器執行緒某一次讀到的所有慢速資料；讀不到的是 None。
 #[derive(Clone, Debug)]
@@ -41,6 +42,8 @@ pub(crate) struct SensorReadings {
     pub processes: Option<u32>,
     /// 執行緒數。
     pub threads: Option<u32>,
+    /// 電池（溫度已從 SMC 補上）；沒有電池時 None。
+    pub battery: Option<BatterySample>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -50,6 +53,7 @@ struct SmcState {
     e: Vec<Key>,
     gpu: Vec<Key>,
     mem: Vec<Key>,
+    battery: Vec<Key>,
     ssd: Option<Key>,
     pstr: Option<Key>,
     phpc: Option<Key>,
@@ -62,6 +66,7 @@ struct SmcState {
 ///   不會等 refresh（兩把鎖分開）。
 pub(crate) struct SensorHub {
     smc: Mutex<Option<SmcState>>,
+    battery: Mutex<Option<BatteryReader>>,
     opened: Mutex<bool>,
     latest: Mutex<Option<Arc<SensorReadings>>>,
 }
@@ -69,17 +74,19 @@ pub(crate) struct SensorHub {
 impl SensorHub {
     /// 建立尚未開啟 SMC 的空殼。
     pub fn new() -> SensorHub {
-        SensorHub { smc: Mutex::new(None), opened: Mutex::new(false), latest: Mutex::new(None) }
+        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), opened: Mutex::new(false), latest: Mutex::new(None) }
     }
 
     /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
-    ///   與功耗、風扇、SSD 鍵。約數十到數百毫秒。重複呼叫不做事；SMC 連不上時之後的 refresh 只是不讀 SMC。
+    ///   與功耗、風扇、SSD、電池溫度（TB 開頭）鍵，並找電池節點。約數十到數百毫秒。重複呼叫不做事；
+    ///   SMC 連不上時之後的 refresh 只是不讀 SMC（電池照讀）。
     pub fn open(&self) {
         let mut opened = self.opened.lock().unwrap();
         if *opened {
             return;
         }
         *opened = true;
+        *self.battery.lock().unwrap() = BatteryReader::open();
         let Some(smc) = Smc::open() else { return };
         let names = smc.keys();
         let pick = |prefix: &str| -> Vec<Key> {
@@ -91,7 +98,7 @@ impl SensorHub {
                 .filter(|k| smc.read_key(k).is_some_and(|v| (10.0..=130.0).contains(&v)))
                 .collect()
         };
-        let (p, e, gpu, mem) = (pick("Tp"), pick("Te"), pick("Tg"), pick("Tm"));
+        let (p, e, gpu, mem, battery) = (pick("Tp"), pick("Te"), pick("Tg"), pick("Tm"), pick("TB"));
         let fan_count = smc.read("FNum").unwrap_or(0.0) as u32;
         let fan = if fan_count > 0 { smc.key("F0Ac").map(|ac| (ac, smc.key("F0Mn"), smc.key("F0Mx"))) } else { None };
         let state = SmcState {
@@ -103,12 +110,14 @@ impl SensorHub {
             e,
             gpu,
             mem,
+            battery,
             smc,
         };
         *self.smc.lock().unwrap() = Some(state);
     }
 
-    /// 【行為】讀一次所有慢速資料並存成最新一份：SMC（已 open 且連得上時）、熱狀態、處理程序數、執行緒數。
+    /// 【行為】讀一次所有慢速資料並存成最新一份：SMC（已 open 且連得上時）、電池（已 open 且有電池時）、
+    ///   熱狀態、處理程序數、執行緒數。
     pub fn refresh(&self) {
         let (thermal, processes, threads) = (thermal_state(), sys::process_count(), sys::thread_count());
         let mut r = SensorReadings {
@@ -126,6 +135,7 @@ impl SensorHub {
             thermal,
             processes,
             threads,
+            battery: self.battery.lock().unwrap().as_ref().and_then(BatteryReader::read),
         };
         if let Some(s) = self.smc.lock().unwrap().as_ref() {
             let read = |k: &Option<Key>| k.as_ref().and_then(|k| s.smc.read_key(k)).map(|v| v as f32);
@@ -142,6 +152,9 @@ impl SensorHub {
             r.e_temp = pair(&s.e);
             r.gpu_temp = pair(&s.gpu);
             r.mem_temp = pair(&s.mem);
+            if let Some(b) = &mut r.battery {
+                b.temp = pair(&s.battery).map(|t| t.avg);
+            }
             r.ssd_temp = read(&s.ssd).filter(|t| (1.0..=130.0).contains(t));
             r.system_w = read(&s.pstr).filter(|w| *w >= 0.0);
             r.cpu_w = read(&s.phpc).filter(|w| *w >= 0.0);

@@ -65,6 +65,12 @@ pub mod keys {
     pub const TEMP_GPU: &str = "temp.gpu";
     /// 風扇轉速（rpm，第一顆風扇）。
     pub const FAN: &str = "fan";
+    /// 電池電量（%）。
+    pub const BATTERY_PERCENT: &str = "battery.pct";
+    /// 電池充電功率（瓦；沒在充電時 0）。
+    pub const BATTERY_CHARGE: &str = "battery.charge";
+    /// 電池放電功率（瓦；沒在放電時 0）。
+    pub const BATTERY_DRAIN: &str = "battery.drain";
 
     /// 某顆核心（依 CpuTopology 的核心編號）的使用率（%）。
     pub fn cpu_core(core: usize) -> String { format!("cpu.core.{core}") }
@@ -109,6 +115,8 @@ pub struct Snapshot {
     pub ane: Option<AneSample>,
     /// 功耗、風扇與散熱。
     pub power: PowerSample,
+    /// 電池；沒有電池的機型（Mac mini、iMac、Mac Studio）是 None。
+    pub battery: Option<BatterySample>,
     /// 各項指標的歷史曲線，鍵見 keys 模組。查不到的鍵代表該指標不存在。
     pub history: Arc<HashMap<String, Arc<[f32]>>>,
 }
@@ -356,6 +364,70 @@ pub struct PowerSample {
     pub thermal: ThermalState,
 }
 
+/// 電池充電狀態。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargeState {
+    /// 接上電源、正在充電。
+    Charging,
+    /// 沒接電源、用電池供電。
+    Discharging,
+    /// 接上電源但沒在充電（例如達到充電上限、最佳化電池充電暫停中）。
+    NotCharging,
+    /// 接上電源、已充飽。
+    Full,
+}
+
+/// 電池一次取樣的狀態；來自 IORegistry 的 AppleSmartBattery（不需權限），溫度來自 SMC 的 TB*T。
+/// 由感測器執行緒每秒讀一次；電池晶片本身大約每幾秒才更新一次數字。讀不到的欄位是 None。
+#[derive(Clone, Debug)]
+pub struct BatterySample {
+    /// 電量（%，同選單列顯示的數字）。
+    pub percent: f32,
+    /// 充電狀態。
+    pub state: ChargeState,
+    /// 是否接上外部電源。
+    pub external: bool,
+    /// 電池電壓（伏特）。
+    pub voltage: f32,
+    /// 電池電流（毫安培；充電為正、放電為負）。
+    pub amperage_ma: f32,
+    /// 目前剩餘容量（mAh）。
+    pub remaining_mah: Option<u32>,
+    /// 目前充飽時的容量（mAh）。
+    pub full_mah: Option<u32>,
+    /// 出廠設計容量（mAh）。
+    pub design_mah: Option<u32>,
+    /// 充電循環次數。
+    pub cycle_count: Option<u32>,
+    /// 設計循環次數（Apple 標的壽命，通常 1000）。
+    pub design_cycles: Option<u32>,
+    /// 預估還能用多久（分鐘）；只在放電時有，系統還在估算時是 None。
+    pub minutes_to_empty: Option<u32>,
+    /// 預估多久充飽（分鐘）；只在充電時有，系統還在估算時是 None。
+    pub minutes_to_full: Option<u32>,
+    /// 電池溫度（°C，SMC 的 TB*T 平均）。
+    pub temp: Option<f32>,
+    /// 電源轉接器名稱（例如「96W USB-C Power Adapter」）；沒接時 None。
+    pub adapter_name: Option<String>,
+    /// 電源轉接器協商的瓦數；沒接時 None。
+    pub adapter_watts: Option<f32>,
+    /// 從轉接器輸入整機的功率（瓦，PowerTelemetryData 的 SystemPowerIn）；沒接時 None。
+    pub adapter_input_w: Option<f32>,
+}
+
+impl BatterySample {
+    /// 電池功率（瓦）：電壓 × 電流；充電為正、放電為負。
+    pub fn power_w(&self) -> f32 { self.voltage * self.amperage_ma / 1000.0 }
+
+    /// 健康度（%）：充飽容量 ÷ 設計容量，新電池常略超過 100，截在 100；容量讀不到時 None。
+    pub fn health_percent(&self) -> Option<f32> {
+        match (self.full_mah, self.design_mah) {
+            (Some(f), Some(d)) if d > 0 => Some((f as f32 / d as f32 * 100.0).min(100.0)),
+            _ => None,
+        }
+    }
+}
+
 /// 【職責】CPU 拓撲：核心（含效能／節能類型）與快取。啟動時偵測一次，之後不變。
 #[derive(Clone, Debug)]
 pub struct CpuTopology {
@@ -421,5 +493,7 @@ pub struct StaticInfo {
 // 2026-12-10 從 Windows Rust 版移植；Mac 沒有 NPU 使用率、GPU 引擎分類、控制代碼、已認可記憶體這些欄位，
 //   改成 AneSample（中斷次數）、GpuSample 的 renderer/tiler、平均負載、活動監視器的記憶體分類。
 //   各來源的實測結果與陷阱見 probe/src/main.rs 的 AI-NOTES 與記憶檔 osview-mac-decisions。
+// 2026-12-13 加入 BatterySample（AppleSmartBattery）。MacBook Air／Pro（Mac17,3）實測：mAh 欄位只在巢狀的
+//   BatteryData 字典裡、頂層沒有 Temperature，所以溫度改讀 SMC TB0T～TB2T；剩餘時間 65535 代表「估算中」。
 // 2026-12-10 DisplaySmoother（render/smoother.rs）會逐欄平滑這裡的數值；新增數值欄位時那邊要一起補。
 // #endregion

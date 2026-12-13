@@ -224,6 +224,13 @@ impl Engine {
         if let Some(f) = power.fan_rpm {
             self.rec.push_str(keys::FAN, f);
         }
+        let battery = sensors.and_then(|s| s.battery.clone());
+        if let Some(b) = &battery {
+            let w = b.power_w();
+            self.rec.push_str(keys::BATTERY_PERCENT, b.percent);
+            self.rec.push_str(keys::BATTERY_CHARGE, w.max(0.0));
+            self.rec.push_str(keys::BATTERY_DRAIN, (-w).max(0.0));
+        }
         let history = self.rec.finish();
         Snapshot {
             window_seconds: MAX_WINDOW_SECONDS as f64,
@@ -237,6 +244,7 @@ impl Engine {
             gpu,
             ane,
             power,
+            battery,
             history: Arc::new(history),
         }
     }
