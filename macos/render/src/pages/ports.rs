@@ -1,7 +1,8 @@
-//! 連接埠頁：每個實體埠（USB-C、MagSafe 等）一張卡片：連線狀態、正在用的傳輸、充電器協商或對外供電、插著的 USB 裝置。
-//! 資料來自 IORegistry（IOPort、IOUSBHostDevice），對外供電來自電池的 PowerOutDetails（只有筆電有），每秒更新。
+//! 連接埠頁：每個實體埠（USB-C、MagSafe 等）一張卡片：連線狀態、正在用的傳輸、充電器協商或對外供電、插著的 USB 裝置；
+//! 下面列出已連線的藍牙裝置與電量。埠來自 IORegistry（IOPort、IOUSBHostDevice），對外供電來自電池的 PowerOutDetails
+//! （只有筆電有），每秒更新；藍牙來自 system_profiler，約每 15 秒更新。
 
-use osview_model::{PortInfo, Snapshot, UsbDevice};
+use osview_model::{BluetoothDevice, PortInfo, Snapshot, UsbDevice};
 use skia_safe::{Canvas, Rect};
 
 use crate::format;
@@ -78,16 +79,16 @@ fn device_detail(d: &UsbDevice) -> String {
 pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
     let connected = s.ports.iter().filter(|p| p.connected).count();
     let y = pagekit::header(c, a, "連接埠", &format!("已連接 {connected}／{} 個　·　每秒更新", s.ports.len()));
+    let mut row_top = y;
     if s.ports.is_empty() {
         gfx::text(c, "這台機器讀不到連接埠資訊", a.left, y, 14.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
-        return;
+        row_top += 40.0;
     }
 
     let cols = s.ports.len().clamp(1, 3);
     let gap = 18.0;
     let card_w = (a.width() - gap * (cols as f32 - 1.0)) / cols as f32;
     let all_lines: Vec<Vec<(String, skia_safe::Color, bool)>> = s.ports.iter().map(|p| card_lines(s, p)).collect();
-    let mut row_top = y;
     for (row, chunk) in s.ports.chunks(cols).enumerate() {
         let lines_in_row = all_lines[row * cols..row * cols + chunk.len()].iter().map(Vec::len).max().unwrap_or(0);
         let card_h = 58.0 + lines_in_row as f32 * LINE_H + 14.0;
@@ -110,12 +111,58 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
         row_top += card_h + gap;
     }
 
+    if let Some(devices) = &s.bluetooth {
+        draw_bluetooth(c, Rect::new(a.left, row_top + 6.0, a.left + a.width() * 0.58, a.bottom), devices);
+    }
+
     // 底部說明
     let spec: Vec<(String, String)> = vec![
         ("資料來源".to_string(), "IORegistry（IOPort、IOUSBHostDevice）".to_string()),
+        ("藍牙".to_string(), "system_profiler，約每 15 秒更新".to_string()),
         ("充電器".to_string(), "USB-PD 協商的上限，不是實際用量".to_string()),
         ("對外供電".to_string(), if s.battery.is_some() { "電池的 PowerOutDetails".to_string() } else { "這台讀不到".to_string() }),
     ];
     let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
     gfx::spec_table(c, a.right, a.bottom - spec_h, &spec);
+}
+
+/// 【行為】藍牙電量的顏色：20% 以下警告色、10% 以下危險色，其他用藍牙區塊的藍色。
+fn battery_color(percent: f32) -> skia_safe::Color {
+    if percent < 10.0 { theme::DANGER } else if percent < 20.0 { theme::WARN } else { theme::P_CORE }
+}
+
+/// 在 r 裡畫「藍牙裝置（已連線）」清單：每個裝置一列名稱與種類，下面一排各部位電量的小橫條。
+fn draw_bluetooth(c: &Canvas, r: Rect, devices: &[BluetoothDevice]) {
+    gfx::label(c, "藍牙裝置（已連線）", r.left, r.top, 12.0, theme::TEXT_DIM);
+    if devices.is_empty() {
+        gfx::text(c, "目前沒有連線中的藍牙裝置", r.left, r.top + 24.0, 13.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+        return;
+    }
+    let row_h = 50.0;
+    for (i, d) in devices.iter().enumerate() {
+        let y = r.top + 24.0 + i as f32 * row_h;
+        if y + row_h > r.bottom {
+            break;
+        }
+        let nw = gfx::text(c, &ellipsize(&d.name, 14.0, Face::UiBold, r.width() * 0.6), r.left, y, 14.0, theme::TEXT_STRONG, Face::UiBold, TextAlign::Left);
+        gfx::text(c, &d.kind, r.left + nw + 10.0, y + 2.0, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+        if d.batteries.is_empty() {
+            gfx::text(c, "沒有回報電量", r.left, y + 22.0, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+            continue;
+        }
+        // 各部位一格：「左耳」標籤、小橫條、百分比
+        let cell_w = (r.width() / d.batteries.len().max(3) as f32).min(200.0);
+        for (k, b) in d.batteries.iter().enumerate() {
+            let x = r.left + k as f32 * cell_w;
+            let lw = gfx::text(c, &b.part, x, y + 22.0, 12.0, theme::TEXT_SOFT, Face::Ui, TextAlign::Left);
+            let pct = format!("{:.0}%", b.percent);
+            let track = Rect::new(x + lw + 8.0, y + 27.0, x + cell_w - 52.0, y + 33.0);
+            if track.width() > 8.0 {
+                gfx::fill_round(c, track, 3.0, with_alpha(theme::WHITE, 0.06));
+                let k = (b.percent / 100.0).clamp(0.0, 1.0);
+                gfx::fill_round(c, Rect::new(track.left, track.top, track.left + (track.width() * k).max(3.0), track.bottom), 3.0, battery_color(b.percent));
+            }
+            gfx::text(c, &pct, x + cell_w - 16.0, y + 22.0, 12.0, battery_color(b.percent), Face::Mono, TextAlign::Right);
+        }
+    }
 }

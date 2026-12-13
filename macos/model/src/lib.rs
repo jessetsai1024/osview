@@ -135,6 +135,8 @@ pub struct Snapshot {
     pub apps: Option<AppsSample>,
     /// 實體連接埠（USB-C、MagSafe 等），依種類與編號排序；讀不到時是空的。每秒更新一次。
     pub ports: Vec<PortInfo>,
+    /// 已連線的藍牙裝置與電量；還沒讀過或讀不到時 None，沒有已連線裝置時是空的。約每 15 秒更新一次。
+    pub bluetooth: Option<Vec<BluetoothDevice>>,
     /// 各項指標的歷史曲線，鍵見 keys 模組。查不到的鍵代表該指標不存在。
     pub history: Arc<HashMap<String, Arc<[f32]>>>,
 }
@@ -481,6 +483,26 @@ pub struct PortPower {
     pub limit_w: Option<f32>,
     /// 插在這個埠上的 USB 裝置名稱（例如「iPhone」；接 Hub 時會有好幾個）；認不出來時是空的。
     pub devices: Vec<String>,
+}
+
+/// 一個已連線的藍牙裝置（system_profiler SPBluetoothDataType）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct BluetoothDevice {
+    /// 裝置名稱（使用者取的，例如「某某的 AirPods Pro」）。
+    pub name: String,
+    /// 種類的中文名稱：耳機、滑鼠、鍵盤、觸控板，其他照 system_profiler 的原樣。
+    pub kind: String,
+    /// 各部位的電量（AirPods 是左耳、右耳、充電盒；單一電池的裝置是「電量」）；裝置沒回報時是空的。
+    pub batteries: Vec<BluetoothBattery>,
+}
+
+/// 藍牙裝置某個部位的電量。
+#[derive(Clone, Debug, PartialEq)]
+pub struct BluetoothBattery {
+    /// 部位：左耳、右耳、充電盒、電量。
+    pub part: String,
+    /// 電量（%）。
+    pub percent: f32,
 }
 
 /// 一個實體連接埠的狀態（IORegistry 的 IOPort）。

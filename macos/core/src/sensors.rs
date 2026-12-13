@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use objc2_foundation::NSProcessInfo;
 
 use crate::battery::BatteryReader;
+use crate::bluetooth::{self, BLUETOOTH_INTERVAL};
 use crate::ioreport::Reporter;
 use crate::pmp::PmpReader;
 use crate::ports;
 use crate::procs::ProcTracker;
 use crate::smc::{Key, Smc};
 use crate::sys;
-use osview_model::{AppsSample, BandwidthSample, BandwidthUnit, BatterySample, PortInfo, TempPair, ThermalState};
+use osview_model::{AppsSample, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, PortInfo, TempPair, ThermalState};
 
 /// 【職責】感測器執行緒某一次讀到的所有慢速資料；讀不到的是 None。
 #[derive(Clone, Debug)]
@@ -58,6 +59,8 @@ pub(crate) struct SensorReadings {
     pub apps: Option<AppsSample>,
     /// 實體連接埠；讀不到時空的。
     pub ports: Vec<PortInfo>,
+    /// 已連線的藍牙裝置（沿用最近一次 system_profiler 的結果，約每 15 秒更新）；還沒讀過或讀不到時 None。
+    pub bluetooth: Option<Vec<BluetoothDevice>>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -85,6 +88,8 @@ pub(crate) struct SensorHub {
     /// PMP 頻寬訂閱與「這台訂不訂得到 ane 0 中斷」（訂得到時 ANE 不用 PMP 的數字）。
     pmp: Mutex<(Option<PmpReader>, bool)>,
     procs: Mutex<ProcTracker>,
+    /// 最近一次讀藍牙的時刻與結果。
+    bluetooth: Mutex<(Option<Instant>, Option<Vec<BluetoothDevice>>)>,
     opened: Mutex<bool>,
     latest: Mutex<Option<Arc<SensorReadings>>>,
 }
@@ -92,7 +97,7 @@ pub(crate) struct SensorHub {
 impl SensorHub {
     /// 建立尚未開啟 SMC 的空殼。
     pub fn new() -> SensorHub {
-        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new((None, true)), procs: Mutex::new(ProcTracker::new()), opened: Mutex::new(false), latest: Mutex::new(None) }
+        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new((None, true)), procs: Mutex::new(ProcTracker::new()), bluetooth: Mutex::new((None, None)), opened: Mutex::new(false), latest: Mutex::new(None) }
     }
 
     /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
@@ -161,6 +166,7 @@ impl SensorHub {
             bandwidth: None,
             apps: self.procs.lock().unwrap().sample(),
             ports: ports::read_ports(),
+            bluetooth: self.bluetooth_now(),
         };
         // 電池的 USB-C 供電清單補上插著的裝置名稱（PortIndex 對上 Port-USB-C@N）
         if let Some(b) = &mut r.battery {
@@ -219,6 +225,15 @@ impl SensorHub {
             r.at = Instant::now();
         }
         *self.latest.lock().unwrap() = Some(Arc::new(r));
+    }
+
+    /// 藍牙裝置：距上次讀超過 BLUETOOTH_INTERVAL 才重跑 system_profiler（約 0.1 秒），否則沿用上次結果。
+    fn bluetooth_now(&self) -> Option<Vec<BluetoothDevice>> {
+        let mut g = self.bluetooth.lock().unwrap();
+        if g.0.is_none_or(|t| t.elapsed() >= BLUETOOTH_INTERVAL) {
+            *g = (Some(Instant::now()), bluetooth::read_bluetooth());
+        }
+        g.1.clone()
     }
 
     /// 最近一份讀值；還沒 refresh 過時 None。不會等正在進行的 refresh。

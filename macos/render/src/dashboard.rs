@@ -348,11 +348,16 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             sub: format!("{:.0}%　{}", b.percent, pages::battery::state_name(b.state)), value,
             color: theme::BATTERY, history: hist(s, keys::BATTERY_PERCENT), max: 100.0 });
     }
-    if !s.ports.is_empty() {
+    let bt = s.bluetooth.as_deref().unwrap_or(&[]);
+    if !s.ports.is_empty() || !bt.is_empty() {
         let connected = s.ports.iter().filter(|p| p.connected).count();
-        // 第三行：插著的裝置與充電器，例如「MagSafe 3 充電・iPhone」
+        // 第三行：插著的裝置與充電器、藍牙裝置的最低電量，例如「MagSafe 3 充電・iPhone・AirPods 89%」
         let mut what: Vec<String> = s.ports.iter().filter(|p| p.power_in.is_some()).map(|p| format!("{} 充電", pages::ports::port_title(p))).collect();
         what.extend(s.ports.iter().flat_map(|p| p.devices.iter().map(|d| d.name.clone())));
+        what.extend(bt.iter().map(|d| match d.batteries.iter().map(|b| b.percent).reduce(f32::min) {
+            Some(low) => format!("{} {low:.0}%", d.kind),
+            None => d.kind.clone(),
+        }));
         let h = hist(s, keys::PORTS_OUT);
         let peak = h.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
         list.push(SideItem { page: PageRef::new(PageKind::Ports, ""), name: "連接埠".into(),

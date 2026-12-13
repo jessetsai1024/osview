@@ -80,14 +80,14 @@ fn main() {
     h.insert(keys::BATTERY_PERCENT.into(), series(&mut rng, n, 62.0, 0.3, 0.0));
     h.insert(keys::BATTERY_CHARGE.into(), series(&mut rng, n, 24.0, 3.0, 6.0));
     h.insert(keys::BATTERY_DRAIN.into(), Arc::from(vec![0.0f32; n]));
-    h.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 6.0, 2.0, 20.0));
+    h.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 18.0, 3.0, 10.0));
     h.insert(keys::APPS_ENERGY.into(), series(&mut rng, n, 0.9, 0.2, 2.0));
     h.insert(keys::PORTS_OUT.into(), series(&mut rng, n, 6.5, 0.3, 1.0));
-    h.insert(keys::BW_READ.into(), series(&mut rng, n, 3.6, 1.2, 12.0));
-    h.insert(keys::BW_WRITE.into(), series(&mut rng, n, 2.4, 0.8, 8.0));
-    h.insert(keys::bw_unit("EACC0"), series(&mut rng, n, 2.6, 0.8, 4.0));
-    h.insert(keys::bw_unit("PACC0"), series(&mut rng, n, 0.8, 0.6, 10.0));
-    h.insert(keys::bw_unit("AGX"), series(&mut rng, n, 1.4, 0.6, 6.0));
+    h.insert(keys::BW_READ.into(), series(&mut rng, n, 11.0, 2.0, 6.0));
+    h.insert(keys::BW_WRITE.into(), series(&mut rng, n, 7.5, 1.5, 4.0));
+    h.insert(keys::bw_unit("EACC0"), series(&mut rng, n, 4.8, 0.8, 4.0));
+    h.insert(keys::bw_unit("PACC0"), series(&mut rng, n, 6.2, 1.5, 10.0));
+    h.insert(keys::bw_unit("AGX"), series(&mut rng, n, 3.1, 0.8, 6.0));
     h.insert(keys::bw_unit("ANE0"), series(&mut rng, n, 0.0, 0.0, 3.0));
 
     let snap = Arc::new(Snapshot {
@@ -152,12 +152,20 @@ fn main() {
                 supported: vec!["USB2".into(), "USB3".into(), "CIO".into(), "DisplayPort".into()], power_in: None,
                 devices: vec![UsbDevice { name: "iPhone".into(), vendor: "Apple Inc.".into(), speed_bps: 480_000_000 }] },
         ],
+        bluetooth: Some(vec![
+            BluetoothDevice { name: "AirPods Pro".into(), kind: "耳機".into(), batteries: vec![
+                BluetoothBattery { part: "左耳".into(), percent: 100.0 },
+                BluetoothBattery { part: "右耳".into(), percent: 96.0 },
+                BluetoothBattery { part: "充電盒".into(), percent: 18.0 },
+            ] },
+            BluetoothDevice { name: "Magic Mouse".into(), kind: "滑鼠".into(), batteries: vec![BluetoothBattery { part: "電量".into(), percent: 64.0 }] },
+        ]),
         bandwidth: Some(BandwidthSample {
-            total_gbps: 6.2, read_gbps: Some(3.7), write_gbps: Some(2.5), total_clipped: false,
+            total_gbps: 18.4, read_gbps: Some(11.6), write_gbps: Some(7.9), total_clipped: false,
             units: vec![
-                BandwidthUnit { name: "EACC0".into(), gbps: 2.61, clipped: false },
-                BandwidthUnit { name: "PACC0".into(), gbps: 0.82, clipped: false },
-                BandwidthUnit { name: "AGX".into(), gbps: 1.45, clipped: false },
+                BandwidthUnit { name: "EACC0".into(), gbps: 4.81, clipped: false },
+                BandwidthUnit { name: "PACC0".into(), gbps: 6.24, clipped: false },
+                BandwidthUnit { name: "AGX".into(), gbps: 3.12, clipped: false },
                 BandwidthUnit { name: "ANE0".into(), gbps: 0.0, clipped: false },
                 BandwidthUnit { name: "DISP".into(), gbps: 0.6, clipped: false },
                 BandwidthUnit { name: "ANS".into(), gbps: 0.12, clipped: false },
@@ -253,7 +261,7 @@ fn main() {
     let data = surface.image_snapshot().encode(None, EncodedImageFormat::PNG, 100).unwrap();
     std::fs::write(dir.join("SidebarCrowded.png"), data.as_bytes()).unwrap();
 
-    let desktop = Snapshot { battery: None, bandwidth: None, apps: None, ports: Vec::new(), ..(*snap).clone() };
+    let desktop = Snapshot { battery: None, bandwidth: None, apps: None, ports: Vec::new(), bluetooth: None, ..(*snap).clone() };
     let pages = dashboard::page_list(&desktop);
     assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Battery), "沒有電池時不該列電池頁");
     assert!(pages.iter().all(|p| p.kind != dashboard::PageKind::Bandwidth), "沒有 PMP 時不該列記憶體頻寬頁");

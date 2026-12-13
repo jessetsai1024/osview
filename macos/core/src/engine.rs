@@ -272,6 +272,7 @@ impl Engine {
             bandwidth,
             apps,
             ports,
+            bluetooth: sensors.and_then(|s| s.bluetooth.clone()),
             history: Arc::new(history),
         }
     }
