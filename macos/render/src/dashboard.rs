@@ -239,7 +239,9 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         SideItem {
             page: PageRef::new(PageKind::Cpu, ""),
             name: "CPU".into(),
-            sub: format!("{:.0}%　{}", s.cpu.total, format::ghz(s.cpu.p_cluster_mhz.or(s.cpu.e_cluster_mhz))),
+            // 效能核心叢集整段閒置（0）時改顯示節能核心的時脈；兩個都閒置時顯示「閒置」
+            sub: format!("{:.0}%　{}", s.cpu.total, format::cluster_clock(
+                s.cpu.p_cluster_mhz.filter(|m| *m > 0.0).or(s.cpu.e_cluster_mhz.filter(|m| *m > 0.0)).or(s.cpu.p_cluster_mhz))),
             value: s.cpu.p_temp.map(|t| format!("{:.1} °C", t.avg)).unwrap_or_default(),
             color: theme::P_CORE,
             history: hist(s, keys::CPU_TOTAL),
@@ -285,7 +287,7 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         let h = hist(s, keys::ANE_ACTIVITY);
         let max = pages::ane::scale(h.as_deref());
         list.push(SideItem { page: PageRef::new(PageKind::Ane, ""), name: "Neural Engine".into(), sub: s.static_info.cpu.name.clone(),
-            value: format!("{:.0} 次/秒（{}）", a.interrupts_per_sec, if a.busy() { "運作中" } else { "閒置" }),
+            value: format!("{:.0} {}（{}）", a.per_sec, a.unit(), if a.busy() { "運作中" } else { "閒置" }),
             color: theme::NPU, history: h, max });
     }
     let p = &s.power;

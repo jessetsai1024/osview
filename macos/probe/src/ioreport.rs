@@ -5,9 +5,11 @@ use std::ffi::c_void;
 
 use core_foundation::base::TCFType;
 use core_foundation::string::CFString;
-use core_foundation_sys::array::CFArrayRef;
+use core_foundation_sys::array::{kCFTypeArrayCallBacks, CFArrayAppendValue, CFArrayCreateMutable, CFArrayRef};
 use core_foundation_sys::base::{CFRelease, CFTypeRef};
-use core_foundation_sys::dictionary::{CFDictionaryCreateMutableCopy, CFDictionaryGetCount, CFDictionaryRef, CFMutableDictionaryRef};
+use core_foundation_sys::dictionary::{
+    CFDictionaryCreateMutableCopy, CFDictionaryGetCount, CFDictionaryRef, CFDictionarySetValue, CFMutableDictionaryRef,
+};
 
 use crate::ffi::*;
 
@@ -99,6 +101,38 @@ impl Subscription {
         let mut subbed: CFMutableDictionaryRef = std::ptr::null_mut();
         let sub = unsafe { IOReportCreateSubscription(std::ptr::null(), channels, &mut subbed, 0, std::ptr::null()) };
         (!sub.is_null()).then_some(Self { sub, channels })
+    }
+
+    /// 【行為】從 IOReportCopyAllChannels 的全部頻道裡挑出 keep（群組, 子群組）為真的來訂閱；一個都沒挑到時回 None。
+    ///   有些頻道（M5 的 ane 0／ane 1 中斷）用 IOReportCopyChannelsInGroup 拿不到，只有這條路找得到。
+    pub fn from_all(keep: impl Fn(&str, &str) -> bool) -> Option<Self> {
+        unsafe {
+            let all = IOReportCopyAllChannels(0, 0);
+            if all.is_null() {
+                return None;
+            }
+            let channels = CFDictionaryCreateMutableCopy(std::ptr::null(), CFDictionaryGetCount(all), all);
+            CFRelease(all as CFTypeRef);
+            let key = CFString::new("IOReportChannels");
+            let kept = CFArrayCreateMutable(std::ptr::null(), 0, &kCFTypeArrayCallBacks);
+            let mut n = 0;
+            array_for_each(dict_get(channels, "IOReportChannels") as CFArrayRef, |ch| {
+                let c = ch as CFDictionaryRef;
+                if keep(&cf_to_string(IOReportChannelGetGroup(c)), &cf_to_string(IOReportChannelGetSubGroup(c))) {
+                    CFArrayAppendValue(kept, ch);
+                    n += 1;
+                }
+            });
+            CFDictionarySetValue(channels, key.as_concrete_TypeRef() as *const c_void, kept as *const c_void);
+            CFRelease(kept as CFTypeRef);
+            if n == 0 {
+                CFRelease(channels as CFTypeRef);
+                return None;
+            }
+            let mut subbed: CFMutableDictionaryRef = std::ptr::null_mut();
+            let sub = IOReportCreateSubscription(std::ptr::null(), channels, &mut subbed, 0, std::ptr::null());
+            (!sub.is_null()).then_some(Self { sub, channels })
+        }
     }
 
     /// 【行為】只取一次樣本，回傳每個頻道開機以來的累計值（不是差值）。探測時用來看計數器有沒有在動。

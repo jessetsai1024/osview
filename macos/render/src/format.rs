@@ -43,6 +43,11 @@ pub fn ghz(mhz: Option<f32>) -> String {
     match mhz { Some(m) if m > 0.0 => format!("{:.2} GHz", m / 1000.0), _ => "—".to_string() }
 }
 
+/// 【行為】叢集時脈字樣：有值時同 ghz，0（整段取樣都閒置）時「閒置」，None 時「—」。
+pub fn cluster_clock(mhz: Option<f32>) -> String {
+    match mhz { Some(m) if m <= 0.0 => "閒置".to_string(), m => ghz(m) }
+}
+
 /// 【行為】瓦數轉字樣：10 W 以上「18 W」、1～10 W「6.6 W」、1 W 以下「0.42 W」；None 回傳「—」。
 pub fn watts(w: Option<f32>) -> String {
     match w {

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use objc2_foundation::NSProcessInfo;
 
 use crate::battery::BatteryReader;
+use crate::ioreport::Reporter;
 use crate::smc::{Key, Smc};
 use crate::sys;
 use osview_model::{BatterySample, TempPair, ThermalState};
@@ -44,6 +45,8 @@ pub(crate) struct SensorReadings {
     pub threads: Option<u32>,
     /// 電池（溫度已從 SMC 補上）；沒有電池時 None。
     pub battery: Option<BatterySample>,
+    /// Neural Engine 每秒記憶體存取取樣數（只在訂不到 ane 0 中斷的晶片，例如 M5）；其他晶片或第一次讀時 None。
+    pub ane_traffic_per_sec: Option<f32>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -67,6 +70,7 @@ struct SmcState {
 pub(crate) struct SensorHub {
     smc: Mutex<Option<SmcState>>,
     battery: Mutex<Option<BatteryReader>>,
+    ane: Mutex<Option<Reporter>>,
     opened: Mutex<bool>,
     latest: Mutex<Option<Arc<SensorReadings>>>,
 }
@@ -74,11 +78,12 @@ pub(crate) struct SensorHub {
 impl SensorHub {
     /// 建立尚未開啟 SMC 的空殼。
     pub fn new() -> SensorHub {
-        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), opened: Mutex::new(false), latest: Mutex::new(None) }
+        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), ane: Mutex::new(None), opened: Mutex::new(false), latest: Mutex::new(None) }
     }
 
     /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
-    ///   與功耗、風扇、SSD、電池溫度（TB 開頭）鍵，並找電池節點。約數十到數百毫秒。重複呼叫不做事；
+    ///   與功耗、風扇、SSD、電池溫度（TB 開頭）鍵，並找電池節點；訂不到 ane 0 中斷的晶片另開 PMP 的 ANE 訂閱。
+    ///   約數十到數百毫秒。重複呼叫不做事；
     ///   SMC 連不上時之後的 refresh 只是不讀 SMC（電池照讀）。
     pub fn open(&self) {
         let mut opened = self.opened.lock().unwrap();
@@ -87,6 +92,9 @@ impl SensorHub {
         }
         *opened = true;
         *self.battery.lock().unwrap() = BatteryReader::open();
+        if !Reporter::ane_irq_available() {
+            *self.ane.lock().unwrap() = Reporter::ane_traffic();
+        }
         let Some(smc) = Smc::open() else { return };
         let names = smc.keys();
         let pick = |prefix: &str| -> Vec<Key> {
@@ -136,6 +144,7 @@ impl SensorHub {
             processes,
             threads,
             battery: self.battery.lock().unwrap().as_ref().and_then(BatteryReader::read),
+            ane_traffic_per_sec: self.ane.lock().unwrap().as_mut().and_then(|r| r.sample(0, 0)).and_then(|r| r.ane_traffic_per_sec),
         };
         if let Some(s) = self.smc.lock().unwrap().as_ref() {
             let read = |k: &Option<Key>| k.as_ref().and_then(|k| s.smc.read_key(k)).map(|v| v as f32);
@@ -196,5 +205,7 @@ fn thermal_state() -> ThermalState {
 // AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
 // 2026-12-10 M4 Mac mini 實測：Tp 39 個、Te 16 個、Tg 18 個、Tm 3 個感測器落在 10～130 °C；PSTR 是整機（約 16 W 閒置），
 //   PHPC 推測是 CPU（閒置約 1.6 W）。PDTR 是 DC 輸入，數字跟 PSTR 對不起來，沒用。
+// 2026-12-13 M5 的 ANE 活動量（PMP AF BW 的 ANE0 RD+WR）也在這條執行緒讀：PMP 每讀一次約 12 毫秒，放進取樣執行緒的
+//   主訂閱會讓每次 IOReport 從約 4 毫秒變 16 毫秒。所以 M5 的 ANE 曲線是每秒一格，跟溫度一樣。
 // 2026-12-10 SMC 只在這條執行緒讀（列鍵＋每秒約 80 次呼叫）；取樣執行緒絕不碰 SMC，否則 30 次/秒會被拖慢。
 // #endregion

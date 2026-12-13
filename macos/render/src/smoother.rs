@@ -35,10 +35,10 @@ impl DisplaySmoother {
         cpu.total = self.f("cpu.total", cpu.total);
         for (i, v) in cpu.per_core.iter_mut().enumerate() { *v = self.f(&format!("cpu.core.{i}"), *v); }
         if let Some(m) = &mut cpu.core_mhz {
-            for (i, v) in m.iter_mut().enumerate() { *v = self.f(&format!("cpu.mhz.{i}"), *v); }
+            for (i, v) in m.iter_mut().enumerate() { *v = self.z(&format!("cpu.mhz.{i}"), *v); }
         }
-        cpu.p_cluster_mhz = self.n("cpu.pmhz", cpu.p_cluster_mhz);
-        cpu.e_cluster_mhz = self.n("cpu.emhz", cpu.e_cluster_mhz);
+        cpu.p_cluster_mhz = cpu.p_cluster_mhz.map(|m| self.z("cpu.pmhz", m));
+        cpu.e_cluster_mhz = cpu.e_cluster_mhz.map(|m| self.z("cpu.emhz", m));
         cpu.processes = self.d("cpu.procs", cpu.processes as f64).round() as u32;
         cpu.threads = self.n("cpu.threads", cpu.threads.map(|t| t as f32)).map(|t| t.round() as u32);
         cpu.p_temp = self.t("cpu.ptemp", cpu.p_temp);
@@ -74,7 +74,7 @@ impl DisplaySmoother {
             g.temp = self.t("gpu.temp", g.temp);
         }
         if let Some(a) = &mut out.ane {
-            a.interrupts_per_sec = self.f("ane.activity", a.interrupts_per_sec);
+            a.per_sec = self.f("ane.activity", a.per_sec);
         }
         let p = &mut out.power;
         p.system_w = self.n("power.system", p.system_w);
@@ -104,6 +104,12 @@ impl DisplaySmoother {
 
     fn l(&mut self, key: &str, target: u64) -> u64 { self.d(key, target as f64).round().max(0.0) as u64 }
 
+    /// 時脈用：0 代表整段閒置，直接回 0 並忘掉舊值，下次有值時直接採用；不然閒置與忙碌交替時會滑出不存在的中間時脈。
+    fn z(&mut self, key: &str, target: f32) -> f32 {
+        if target <= 0.0 { self.values.remove(key); return target; }
+        self.f(key, target)
+    }
+
     fn n(&mut self, key: &str, target: Option<f32>) -> Option<f32> {
         match target {
             // 讀不到時忘掉舊值，下次有值時直接採用
@@ -123,5 +129,6 @@ impl DisplaySmoother {
 // AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
 // 2026-12-10 Jesse 要求高取樣頻率時「數字平滑移動」，數字（含 CPU 頁核心卡片外框亮度）都經過這裡；曲線刻意不平滑。
 //   osview-model 的各 Sample 加了新的數值欄位，要在這裡補上，否則那個數字會照樣跳。
+// 2026-12-13 時脈 0 代表「整段取樣都閒置」（M5 Air 的效能核心叢集約 95% 時間閒置），用 z 不平滑，避免顯示假的中間時脈。
 // 2026-12-10 記憶體 total 與 pressure、磁碟容量這些不會跳的欄位刻意不平滑。
 // #endregion

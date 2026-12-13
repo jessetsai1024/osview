@@ -5,6 +5,8 @@
 //!   osview-mac-probe list              列出所有 IOReport 群組與頻道
 //!   osview-mac-probe vt                列出 pmgr 的時脈表
 //!   osview-mac-probe sample G[/SG] ... 訂閱群組、取 1 秒差值並印出
+//!     環境變數：PROBE_MS=毫秒（差值間隔）、PROBE_RAW（印累計值）、PROBE_ALLSTATES（停留 0 的狀態也印）、
+//!     PROBE_ALL（改從 IOReportCopyAllChannels 挑頻道，給 CopyChannelsInGroup 拿不到的頻道用）
 //!   osview-mac-probe smc [前綴]         列出 SMC 鍵與可解讀的數值
 //!   osview-mac-probe hid               列出 HID 溫度感測器
 
@@ -93,6 +95,10 @@ fn cmd_summary() {
 
 // #region AI-NOTES
 // AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+// 2026-12-13 M5（Mac17,3）：時脈表同 M4 的表號（E 8 檔、P 19 檔、GPU voltage-states9 13 檔），時脈與 GPU Energy 都正常。
+//   「ane 0」中斷頻道 list 看得到、CopyChannelsInGroup 也拿得到，但訂閱時被系統丟掉（PROBE_ALL 硬訂也失敗），疑似 ANE
+//   搬進 exclave。可用的替代是 PMP/AF BW 的「ANE0 RD+WR」（32 檔 1～32GB/s，沒有 idle）：閒置停留全 0，Vision 分類
+//   負載下每 100 ms 穩定約 494。PMP 訂閱每讀一次約多 12 ms，別放進高頻的主訂閱。
 // 2026-12-10 M4（Mac16,10）的時脈表對應：ECPU = voltage-states1-sram（kHz，8 檔 900～2892 MHz）、
 //   PCPU = voltage-states5-sram（kHz，20 檔 912～4464 MHz）、GPU = voltage-states9（Hz，16 檔，第 0 檔是 0）。
 //   狀態名 VxPy 依序對到表的第 0、1、2… 檔；別的晶片表號與單位可能不同，換機要重驗。
@@ -123,7 +129,13 @@ fn cmd_sample(specs: &[String]) {
             None => (s.as_str(), None),
         })
         .collect();
-    let Some(sub) = ioreport::Subscription::new(&groups) else {
+    // PROBE_ALL：改從全部頻道裡挑（群組相同、子群組相同或沒指定），給 CopyChannelsInGroup 拿不到的頻道用
+    let sub = if std::env::var("PROBE_ALL").is_ok() {
+        ioreport::Subscription::from_all(|g, sg| groups.iter().any(|(wg, wsg)| *wg == g && wsg.is_none_or(|w| w == sg)))
+    } else {
+        ioreport::Subscription::new(&groups)
+    };
+    let Some(sub) = sub else {
         println!("訂閱失敗：群組都不存在");
         return;
     };
@@ -137,7 +149,7 @@ fn cmd_sample(specs: &[String]) {
                 println!("{head} = {value} {unit}{w}");
             }
             Reading::States(states) => {
-                let s: Vec<String> = states.iter().filter(|(_, r)| *r > 0).map(|(n, r)| format!("{n}:{r}")).collect();
+                let s: Vec<String> = states.iter().filter(|(_, r)| *r > 0 || std::env::var("PROBE_ALLSTATES").is_ok()).map(|(n, r)| format!("{n}:{r}")).collect();
                 println!("{head} 狀態 {} 個，有停留的：{}", states.len(), s.join(" "));
             }
             Reading::Other(f) => println!("{head} 格式 {f}（未解讀）"),

@@ -49,7 +49,7 @@ pub mod keys {
     pub const GPU_FREQ: &str = "gpu.freq";
     /// GPU 使用中記憶體（位元組）。
     pub const GPU_MEMORY: &str = "gpu.mem";
-    /// Neural Engine 活動量（每秒中斷次數）。
+    /// Neural Engine 活動量（每秒次數，單位依 AneSample::source）。
     pub const ANE_ACTIVITY: &str = "ane.activity";
     /// 整機功耗（瓦）。
     pub const POWER_SYSTEM: &str = "power.system";
@@ -111,7 +111,7 @@ pub struct Snapshot {
     pub nics: Vec<NicSample>,
     /// GPU（Apple 晶片只有一顆內建 GPU）；讀不到 IOAccelerator 時是 None。
     pub gpu: Option<GpuSample>,
-    /// Neural Engine；讀不到它的中斷計數時是 None。
+    /// Neural Engine；中斷計數與記憶體頻寬取樣都讀不到時是 None。
     pub ane: Option<AneSample>,
     /// 功耗、風扇與散熱。
     pub power: PowerSample,
@@ -322,16 +322,32 @@ pub struct GpuSample {
     pub temp: Option<TempPair>,
 }
 
-/// Neural Engine 一次取樣的狀態。Apple 不公開使用率，這裡只有活動量：每秒中斷次數（閒置 0，跑 AI 時數百到上千）。
+/// Neural Engine 活動量的資料來源；不同晶片拿得到的不一樣，數字的意義與大小也不同，不能互相比較。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AneSource {
+    /// IOReport「ane 0」的中斷次數（M4 等）：閒置 0，跑 AI 時每秒數百到上千。
+    Interrupts,
+    /// IOReport PMP「AF BW」的 ANE0 RD+WR 取樣數（M5，ane 0 訂閱不到時）：閒置 0，連續跑影像分類時實測約每秒 4400～4900。
+    MemoryTraffic,
+}
+
+/// Neural Engine 一次取樣的狀態。Apple 不公開使用率，這裡只有活動量：每秒次數，意義見 source。
 #[derive(Clone, Debug)]
 pub struct AneSample {
-    /// 每秒中斷次數。
-    pub interrupts_per_sec: f32,
+    /// 每秒活動次數（中斷次數或記憶體存取取樣數，見 source）。
+    pub per_sec: f32,
+    /// 數字的來源。
+    pub source: AneSource,
 }
 
 impl AneSample {
-    /// 是否在運作（每秒中斷次數至少 1）。
-    pub fn busy(&self) -> bool { self.interrupts_per_sec >= 1.0 }
+    /// 是否在運作（每秒至少 1 次）。
+    pub fn busy(&self) -> bool { self.per_sec >= 1.0 }
+
+    /// 數字的單位：中斷是「次/秒」、記憶體取樣是「取樣/秒」。
+    pub fn unit(&self) -> &'static str {
+        match self.source { AneSource::Interrupts => "次/秒", AneSource::MemoryTraffic => "取樣/秒" }
+    }
 }
 
 /// 系統熱狀態（NSProcessInfo.thermalState）。
@@ -493,6 +509,10 @@ pub struct StaticInfo {
 // 2026-12-10 從 Windows Rust 版移植；Mac 沒有 NPU 使用率、GPU 引擎分類、控制代碼、已認可記憶體這些欄位，
 //   改成 AneSample（中斷次數）、GpuSample 的 renderer/tiler、平均負載、活動監視器的記憶體分類。
 //   各來源的實測結果與陷阱見 probe/src/main.rs 的 AI-NOTES 與記憶檔 osview-mac-decisions。
+// 2026-12-13 M5（Mac17,3）的「ane 0」中斷頻道在 IOReportCopyAllChannels 列得出來，但 CopyChannelsInGroup 拿不到、
+//   用全部頻道硬訂也失敗（ANE 疑似搬進 exclave，IORegistry 有 ANEExclaveProxy）。改用 PMP「AF BW」的 ANE0 RD+WR：
+//   閒置每 100 ms 是 0，Vision 分類負載下穩定約 494（≈ 4940/秒），所以 AneSample 加了 source。
+//   PMP 讀取慢（約 12 ms），由感測器執行緒每秒讀一次，M5 的 ANE 數字是每秒更新。
 // 2026-12-13 加入 BatterySample（AppleSmartBattery）。MacBook Air／Pro（Mac17,3）實測：mAh 欄位只在巢狀的
 //   BatteryData 字典裡、頂層沒有 Temperature，所以溫度改讀 SMC TB0T～TB2T；剩餘時間 65535 代表「估算中」。
 // 2026-12-10 DisplaySmoother（render/smoother.rs）會逐欄平滑這裡的數值；新增數值欄位時那邊要一起補。

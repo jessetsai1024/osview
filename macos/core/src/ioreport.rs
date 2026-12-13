@@ -1,5 +1,7 @@
-//! IOReport（Apple 晶片的私有效能計數器）：訂閱時脈檔位、GPU 能量、Neural Engine 中斷這幾組頻道，
-//! 每次取樣跟上一次的樣本算差值，換成各核心／叢集／GPU 的平均時脈、GPU 瓦數與 ANE 每秒中斷數。
+//! IOReport（Apple 晶片的私有效能計數器）：訂閱時脈檔位、GPU 能量、Neural Engine 活動這幾組頻道，
+//! 每次取樣跟上一次的樣本算差值，換成各核心／叢集／GPU 的平均時脈、GPU 瓦數與 ANE 活動量。
+//! ANE 活動量主要用「ane 0」中斷次數（M4）。M5 的 ane 0 會在訂閱時被系統丟掉，改用 PMP 的 ANE0 記憶體頻寬取樣數；
+//! PMP 每讀一次要多約 12 毫秒，所以不放進主訂閱，由感測器執行緒用 ane_traffic() 另開的小訂閱每秒讀一次。
 
 use std::ffi::c_void;
 use std::time::Instant;
@@ -71,6 +73,8 @@ enum Role {
     /// GPU 能量；值乘上 scale 是焦耳。
     GpuEnergy(f64),
     AneIrq,
+    /// PMP「AF BW」的 ANE0 RD+WR：各頻寬檔位的停留取樣數，加總就是這段時間 ANE 有在存取記憶體的取樣數。
+    AneTraffic,
     Ignore,
 }
 
@@ -97,6 +101,8 @@ pub(crate) struct Reading {
     pub gpu_watts: Option<f32>,
     /// Neural Engine 每秒中斷次數；沒有 ane 0 頻道時 None。
     pub ane_per_sec: Option<f32>,
+    /// Neural Engine 每秒記憶體存取取樣數（PMP AF BW 的 ANE0 RD+WR）；只有 ane_traffic() 的訂閱會有，其他是 None。
+    pub ane_traffic_per_sec: Option<f32>,
 }
 
 /// 【職責】訂閱需要的 IOReport 頻道並逐次取樣；每次 sample 都跟「上一次的樣本」算差值，不在裡面睡。
@@ -124,13 +130,29 @@ const GROUPS: [(&str, Option<&str>); 5] = [
     ("Interrupt Statistics (by index)", Some("ane 0")),
 ];
 
+/// ane 0 中斷次數的群組（單獨訂閱用來判斷這台機器訂不訂得到）。
+const ANE_IRQ_GROUP: [(&str, Option<&str>); 1] = [("Interrupt Statistics (by index)", Some("ane 0"))];
+/// PMP 記憶體頻寬的群組（只取 ANE0 RD+WR 一條）。
+const ANE_TRAFFIC_GROUP: [(&str, Option<&str>); 1] = [("PMP", Some("AF BW"))];
+
+/// 是不是 ane 0 的中斷次數頻道。
+fn is_ane_irq(group: &str, subgroup: &str, name: &str) -> bool {
+    group == "Interrupt Statistics (by index)" && subgroup == "ane 0" && name.trim() == "First Level Interrupt Handler Count"
+}
+
+/// 是不是 PMP 的 ANE0 記憶體頻寬頻道。
+fn is_ane_traffic(group: &str, subgroup: &str, name: &str) -> bool {
+    group == "PMP" && subgroup == "AF BW" && name.trim() == "ANE0 RD+WR"
+}
+
 /// 要不要保留這個頻道（訂閱前裁頻道表用）。
 fn wanted(group: &str, subgroup: &str, name: &str) -> bool {
     match group {
         "CPU Stats" => subgroup == "CPU Complex Performance States" || subgroup == "CPU Core Performance States",
         "GPU Stats" => subgroup == "GPU Performance States" && name == "GPUPH",
         "Energy Model" => name == "GPU Energy",
-        "Interrupt Statistics (by index)" => subgroup == "ane 0" && name.trim() == "First Level Interrupt Handler Count",
+        "Interrupt Statistics (by index)" => is_ane_irq(group, subgroup, name),
+        "PMP" => is_ane_traffic(group, subgroup, name),
         _ => false,
     }
 }
@@ -139,6 +161,17 @@ impl Reporter {
     /// 【行為】訂閱 GROUPS 裡存在的頻道（裁到只剩 wanted 的），並取第一份樣本。一個要的頻道都沒有、或訂閱失敗時回 None。
     pub fn new(tables: FreqTables) -> Option<Reporter> {
         Self::with_groups(tables, &GROUPS)
+    }
+
+    /// 【行為】這台機器訂不訂得到 ane 0 的中斷次數（M4 可以；M5 列得出頻道但訂閱時會被丟掉）。會建一個臨時訂閱，約數毫秒。
+    pub fn ane_irq_available() -> bool {
+        Self::with_groups(FreqTables::default(), &ANE_IRQ_GROUP).is_some()
+    }
+
+    /// 【行為】只訂閱 PMP 的 ANE0 記憶體頻寬一條；之後 sample(0, 0) 只會填 ane_traffic_per_sec。沒有這個頻道時 None。
+    ///   每次 sample 約 12 毫秒（PMP 讀取本身就慢），只適合每秒一次這種低頻呼叫。
+    pub fn ane_traffic() -> Option<Reporter> {
+        Self::with_groups(FreqTables::default(), &ANE_TRAFFIC_GROUP)
     }
 
     fn with_groups(tables: FreqTables, groups: &[(&str, Option<&str>)]) -> Option<Reporter> {
@@ -197,10 +230,19 @@ impl Reporter {
 
             let mut subbed: CFMutableDictionaryRef = std::ptr::null_mut();
             let sub = IOReportCreateSubscription(std::ptr::null(), channels, &mut subbed, 0, std::ptr::null());
-            if !subbed.is_null() {
+            // 系統會默默丟掉訂不到的頻道（M5 的 ane 0）；回傳的訂閱清單明確是空的才當失敗，拿不到清單時照舊當成功
+            let empty = if subbed.is_null() {
+                false
+            } else {
+                let arr = dict_get_cf(subbed as CFDictionaryRef, &key) as CFArrayRef;
+                let empty = !arr.is_null() && CFArrayGetCount(arr) == 0;
                 CFRelease(subbed as CFTypeRef);
-            }
-            if sub.is_null() {
+                empty
+            };
+            if sub.is_null() || empty {
+                if !sub.is_null() {
+                    CFRelease(sub as CFTypeRef);
+                }
                 CFRelease(channels as CFTypeRef);
                 return None;
             }
@@ -259,6 +301,11 @@ impl Reporter {
                 Role::AneIrq => {
                     let v = unsafe { IOReportSimpleGetIntegerValue(ch, 0) };
                     out.ane_per_sec = Some((v.max(0) as f64 / seconds) as f32);
+                }
+                Role::AneTraffic => {
+                    let n = unsafe { IOReportStateGetCount(ch) }.max(0);
+                    let total: i64 = (0..n).map(|s| unsafe { IOReportStateGetResidency(ch, s) }.max(0)).sum();
+                    out.ane_traffic_per_sec = Some((total as f64 / seconds) as f32);
                 }
                 role => {
                     let count = unsafe { IOReportStateGetCount(ch) }.max(0) as usize;
@@ -402,6 +449,7 @@ fn classify(group: &str, subgroup: &str, name: &str, format: u32, unit: &str, e_
         ("Interrupt Statistics (by index)", "ane 0") if format == 1 && name.trim() == "First Level Interrupt Handler Count" => {
             Role::AneIrq
         }
+        ("PMP", "AF BW") if format == 2 && name.trim() == "ANE0 RD+WR" => Role::AneTraffic,
         _ => Role::Ignore,
     }
 }
@@ -423,7 +471,7 @@ impl Drop for Reporter {
 mod tests {
     use super::*;
 
-    /// 裁過的訂閱只回傳要的頻道，而且各角色都解讀得到（這台 M4：4 叢集 + 10 核心 + GPUPH + GPU Energy + ane 0）。
+    /// 裁過的訂閱只回傳要的頻道，而且各角色都解讀得到（M4：4 叢集 + 10 核心 + GPUPH + GPU Energy + ane 0；M5 的 ane 0 換成 PMP ANE0 RD+WR）。
     #[test]
     fn trimmed_subscription_returns_only_wanted_channels() {
         let tables = FreqTables::load();
@@ -434,7 +482,14 @@ mod tests {
         eprintln!("頻道數 {}：{roles:?}", roles.len());
         eprintln!("{reading:?}");
         assert!(roles.len() <= 20, "裁頻道沒有生效：{}", roles.len());
-        assert!(roles.contains(&Role::Gpu) && roles.contains(&Role::AneIrq) && roles.iter().any(|r| matches!(r, Role::GpuEnergy(_))));
+        assert!(roles.contains(&Role::Gpu) && roles.iter().any(|r| matches!(r, Role::GpuEnergy(_))));
+        // M4 主訂閱有 ane 0 中斷；M5 沒有，要靠 ane_traffic() 另開的 PMP 訂閱
+        assert_eq!(roles.contains(&Role::AneIrq), Reporter::ane_irq_available());
+        if !Reporter::ane_irq_available() {
+            let mut t = Reporter::ane_traffic().expect("ane 0 與 PMP ANE0 都訂不到");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(t.sample(0, 0).expect("PMP 沒有差值").ane_traffic_per_sec.is_some());
+        }
         assert!(reading.gpu_watts.is_some() && reading.p_cluster_mhz.is_some());
     }
 

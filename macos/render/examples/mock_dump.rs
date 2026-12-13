@@ -107,7 +107,7 @@ fn main() {
             usage: 27.0, renderer: 27.0, tiler: 3.0, memory_used: 805_076_992, memory_alloc: 4_239_343_616, mhz: Some(763.0),
             power_w: Some(0.42), temp: Some(TempPair { avg: 50.5, max: 53.3 }),
         }),
-        ane: Some(AneSample { interrupts_per_sec: 0.0 }),
+        ane: Some(AneSample { per_sec: 0.0, source: AneSource::Interrupts }),
         power: PowerSample {
             system_w: Some(6.6), fan_rpm: Some(1000.0), fan_min: Some(1000.0), fan_max: Some(4900.0),
             memory_temp: Some(TempPair { avg: 44.9, max: 48.5 }), thermal: ThermalState::Nominal,
