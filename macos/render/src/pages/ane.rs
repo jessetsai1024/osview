@@ -1,8 +1,8 @@
-//! Neural Engine 頁：活動量曲線（每秒中斷次數，或 M5 的讀寫記憶體時間比例；閒置時中央顯示一顆會呼吸的提示）、
-//! 白話說明、統計數字與規格表。
+//! Neural Engine 與媒體引擎頁：ANE 活動量曲線（每秒中斷次數，或 M5 的讀寫記憶體時間比例；閒置時中央顯示一顆會呼吸的提示）、
+//! 媒體引擎（硬體影片編碼、解碼、縮放）的活動時間曲線、白話說明、統計數字與規格表。
 //! 從 Windows Rust 版的 NPU 頁移植。Apple 不公開 Neural Engine 的使用率，所以這頁不畫百分比。
 
-use osview_model::{keys, AneSample, AneSource, Snapshot};
+use osview_model::{keys, AneSample, AneSource, MediaSample, Snapshot};
 use skia_safe::{Canvas, Paint, Point, Rect};
 
 use crate::format;
@@ -22,7 +22,8 @@ pub fn scale(ane: &AneSample, history: Option<&[f32]>) -> f32 {
 
 /// 【行為】畫 Neural Engine 整頁；frac 給曲線平滑捲動用，time 給閒置提示燈的呼吸動畫用（秒，任意起點）。
 pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, ane: &AneSample, frac: f32, time: f64) {
-    let y = pagekit::header(c, a, "Neural Engine", &s.static_info.cpu.name);
+    let title = if s.media.is_some() { "Neural Engine 與媒體引擎" } else { "Neural Engine" };
+    let y = pagekit::header(c, a, title, &s.static_info.cpu.name);
 
     let spec: Vec<(String, String)> = vec![
         ("晶片".to_string(), s.static_info.cpu.name.clone()),
@@ -36,7 +37,9 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, ane: &AneSample, frac: f32, time:
     let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
     let bottom_h = 52f32.max(spec_h);
     let note_h = 44.0;
-    let chart_bottom = a.bottom - bottom_h - 24.0 - note_h;
+    // 有媒體引擎時，下面再放一張圖（標題 22 + 圖 + 一行說明 26）
+    let media_h = if s.media.is_some() { ((a.bottom - bottom_h - 24.0 - note_h - y) * 0.42).max(120.0) } else { 0.0 };
+    let chart_bottom = a.bottom - bottom_h - 24.0 - note_h - media_h;
 
     let hist = s.history(keys::ANE_ACTIVITY);
     let max = scale(ane, hist);
@@ -65,13 +68,55 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, ane: &AneSample, frac: f32, time:
     gfx::text(c, line1, a.left, ny, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
     gfx::text(c, line2, a.left, ny + 17.0, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
 
+    if let Some(m) = &s.media {
+        draw_media(c, Rect::new(a.left, chart_bottom + note_h + 10.0, a.right, chart_bottom + note_h + media_h), s, m, frac);
+    }
+
     let bottom_top = a.bottom - bottom_h;
     let spec_box = gfx::spec_table(c, a.right, bottom_top + (bottom_h - spec_h) / 2.0, &spec);
-    let items = [
-        StatItem::new("活動量", ane.text()).glow(Some(with_alpha(theme::NPU, 0.5))),
-        StatItem::new("狀態", if ane.busy() { "運作中" } else { "閒置" }).color(theme::NPU),
+    let mut items = vec![
+        StatItem::new("ANE 活動量", ane.text()).glow(Some(with_alpha(theme::NPU, 0.5))),
+        StatItem::new("ANE 狀態", if ane.busy() { "運作中" } else { "閒置" }).color(theme::NPU),
     ];
-    pagekit::stat_grid(c, a.left, bottom_top + (bottom_h - 52.0) / 2.0, spec_box.left - 32.0 - a.left, 3, 66.0, &items, 24.0);
+    if let Some(m) = &s.media {
+        items.push(StatItem::new("影片編碼", format!("{:.0}%", m.encode)).color(MEDIA_ENCODE));
+        items.push(StatItem::new("影片解碼", format!("{:.0}%", m.decode)).color(MEDIA_DECODE));
+    }
+    let cols = items.len().max(3);
+    pagekit::stat_grid(c, a.left, bottom_top + (bottom_h - 52.0) / 2.0, spec_box.left - 32.0 - a.left, cols, 66.0, &items, 24.0);
+}
+
+/// 媒體引擎各單元的顏色。
+const MEDIA_ENCODE: skia_safe::Color = theme::NETWORK;
+const MEDIA_DECODE: skia_safe::Color = theme::P_CORE;
+const MEDIA_SCALER: skia_safe::Color = theme::E_CORE;
+
+/// 【行為】媒體引擎的一行摘要（側欄用）：有在動的單元，例如「解碼 47%・縮放 48%」；都沒在動時「媒體引擎閒置」。
+pub fn media_summary(m: &MediaSample) -> String {
+    let parts: Vec<String> = [("編碼", m.encode), ("解碼", m.decode), ("縮放", m.scaler)]
+        .iter()
+        .filter(|(_, v)| *v >= 1.0)
+        .map(|(n, v)| format!("{n} {v:.0}%"))
+        .collect();
+    if parts.is_empty() { "媒體引擎閒置".to_string() } else { parts.join("・") }
+}
+
+/// 在 r 裡畫媒體引擎：標題列（圖例）、三條 0～100% 曲線、一行說明。
+fn draw_media(c: &Canvas, r: Rect, s: &Snapshot, m: &MediaSample, frac: f32) {
+    let mut lx = r.left + gfx::label(c, "媒體引擎（讀寫記憶體的時間比例）", r.left, r.top, 12.0, theme::TEXT_DIM) + 18.0;
+    lx = pagekit::legend(c, lx, r.top, MEDIA_ENCODE, &format!("編碼 {:.0}%", m.encode), 12.0);
+    lx = pagekit::legend(c, lx, r.top, MEDIA_DECODE, &format!("解碼 {:.0}%", m.decode), 12.0);
+    pagekit::legend(c, lx, r.top, MEDIA_SCALER, &format!("縮放 {:.0}%", m.scaler), 12.0);
+    gfx::text(c, "100%", r.right, r.top, 12.0, theme::TEXT_DIM, Face::Mono, TextAlign::Right);
+    let busy = m.encode.max(m.decode).max(m.scaler);
+    let card = Rect::new(r.left, r.top + 22.0, r.right, r.bottom - 26.0);
+    let inner = pagekit::chart_card(c, card, MEDIA_DECODE, busy / 100.0 * 0.6, 4, 10, 10.0);
+    let line = SeriesStyle { fill: false, ..SeriesStyle::default() };
+    gfx::series(c, inner, s.history(keys::MEDIA_ENCODE), 100.0, MEDIA_ENCODE, frac, line);
+    gfx::series(c, inner, s.history(keys::MEDIA_DECODE), 100.0, MEDIA_DECODE, frac, line);
+    gfx::series(c, inner, s.history(keys::MEDIA_SCALER), 100.0, MEDIA_SCALER, frac, line);
+    gfx::text(c, "編碼：錄影、轉檔、視訊會議、螢幕分享；解碼：播放影片；縮放：畫面縮放與格式轉換。不等於使用率。",
+        r.left, r.bottom - 18.0, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
 }
 
 // 閒置提示：圓角膠囊加一顆隨 time 呼吸的光點，畫在曲線卡片正中央。

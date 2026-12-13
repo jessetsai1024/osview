@@ -93,6 +93,14 @@ impl DisplaySmoother {
                 p.amps = self.f(&format!("battery.port.{}.amps", p.index), p.amps);
             }
         }
+        if let Some(m) = &mut out.media {
+            m.encode = self.f("media.encode", m.encode);
+            m.decode = self.f("media.decode", m.decode);
+            m.scaler = self.f("media.scaler", m.scaler);
+        }
+        for d in &mut out.displays {
+            d.brightness = self.n(&format!("display.{}.brightness", d.id), d.brightness);
+        }
         if let Some(b) = &mut out.bandwidth {
             b.total_gbps = self.f("bw.total", b.total_gbps);
             b.read_gbps = self.n("bw.read", b.read_gbps);

@@ -83,6 +83,9 @@ fn main() {
     h.insert(keys::BW_TOTAL.into(), series(&mut rng, n, 18.0, 3.0, 10.0));
     h.insert(keys::APPS_ENERGY.into(), series(&mut rng, n, 0.9, 0.2, 2.0));
     h.insert(keys::PORTS_OUT.into(), series(&mut rng, n, 6.5, 0.3, 1.0));
+    h.insert(keys::MEDIA_DECODE.into(), series(&mut rng, n, 46.0, 6.0, 10.0));
+    h.insert(keys::MEDIA_SCALER.into(), series(&mut rng, n, 47.0, 6.0, 10.0));
+    h.insert(keys::MEDIA_ENCODE.into(), Arc::from(vec![0.0f32; n]));
     h.insert(keys::BW_READ.into(), series(&mut rng, n, 11.0, 2.0, 6.0));
     h.insert(keys::BW_WRITE.into(), series(&mut rng, n, 7.5, 1.5, 4.0));
     h.insert(keys::bw_unit("EACC0"), series(&mut rng, n, 4.8, 0.8, 4.0));
@@ -153,6 +156,9 @@ fn main() {
                 supported: vec!["USB2".into(), "USB3".into(), "CIO".into(), "DisplayPort".into()], power_in: None,
                 devices: vec![UsbDevice { name: "iPhone".into(), vendor: "Apple Inc.".into(), speed_bps: 480_000_000 }] },
         ],
+        media: Some(MediaSample { encode: 0.0, decode: 46.0, scaler: 47.0, jpeg: Some(0.0) }),
+        displays: vec![DisplayInfo { id: 1, name: "Color LCD".into(), kind: "內建 Liquid Retina".into(), builtin: true, main: true,
+            resolution: Some((1470, 956)), pixels: Some((2940, 1912)), refresh_hz: Some(60.0), brightness: Some(52.0) }],
         bluetooth: Some(vec![
             BluetoothDevice { name: "AirPods Pro".into(), kind: "耳機".into(), batteries: vec![
                 BluetoothBattery { part: "左耳".into(), percent: 100.0 },

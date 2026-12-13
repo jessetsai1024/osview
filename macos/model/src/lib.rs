@@ -71,6 +71,12 @@ pub mod keys {
     pub const BATTERY_CHARGE: &str = "battery.charge";
     /// 電池放電功率（瓦；沒在放電時 0）。
     pub const BATTERY_DRAIN: &str = "battery.drain";
+    /// 媒體引擎：硬體影片編碼器（AVE）有在讀寫記憶體的時間比例（%）。
+    pub const MEDIA_ENCODE: &str = "media.encode";
+    /// 媒體引擎：硬體影片解碼器（AVD）的時間比例（%）。
+    pub const MEDIA_DECODE: &str = "media.decode";
+    /// 媒體引擎：縮放／格式轉換器（MSR）的時間比例（%）。
+    pub const MEDIA_SCALER: &str = "media.scaler";
     /// 各 USB-C 埠對外供電合計（瓦；沒有電池資料的機型沒有這條）。
     pub const PORTS_OUT: &str = "ports.out";
     /// 讀得到的行程 CPU 能耗合計（瓦）。
@@ -137,6 +143,10 @@ pub struct Snapshot {
     pub ports: Vec<PortInfo>,
     /// 已連線的藍牙裝置與電量；還沒讀過或讀不到時 None，沒有已連線裝置時是空的。約每 15 秒更新一次。
     pub bluetooth: Option<Vec<BluetoothDevice>>,
+    /// 媒體引擎（硬體影片編解碼）；讀不到 PMP 時 None。每秒更新一次。
+    pub media: Option<MediaSample>,
+    /// 螢幕，主螢幕排第一；讀不到時是空的。清單約每 15 秒更新、亮度每秒更新。
+    pub displays: Vec<DisplayInfo>,
     /// 各項指標的歷史曲線，鍵見 keys 模組。查不到的鍵代表該指標不存在。
     pub history: Arc<HashMap<String, Arc<[f32]>>>,
 }
@@ -485,6 +495,43 @@ pub struct PortPower {
     pub limit_w: Option<f32>,
     /// 插在這個埠上的 USB 裝置名稱（例如「iPhone」；接 Hub 時會有好幾個）；認不出來時是空的。
     pub devices: Vec<String>,
+}
+
+/// 媒體引擎一次取樣的狀態：各單元有在讀寫記憶體的時間比例（%，PMP「AF BW」有流量的取樣數 ÷ 取樣頻率），不等於使用率。
+/// M5 實測：硬體 HEVC 編碼時 AVE 約 100%、解碼時 AVD 約 47%，兩者都會用到 MSR。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MediaSample {
+    /// 影片編碼器（AVE）：錄影、轉檔、視訊會議、螢幕分享。
+    pub encode: f32,
+    /// 影片解碼器（AVD）：播放影片。
+    pub decode: f32,
+    /// 縮放／格式轉換器（MSR）。
+    pub scaler: f32,
+    /// JPEG 編解碼器；沒有這個單元時 None。
+    pub jpeg: Option<f32>,
+}
+
+/// 一個螢幕（system_profiler SPDisplaysDataType；亮度另外讀）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisplayInfo {
+    /// CGDirectDisplayID。
+    pub id: u32,
+    /// 名稱（內建螢幕是「Color LCD」，外接是螢幕型號）。
+    pub name: String,
+    /// 種類的中文名稱，例如「內建 Liquid Retina」「外接螢幕」。
+    pub kind: String,
+    /// 是否為內建螢幕。
+    pub builtin: bool,
+    /// 是否為主螢幕。
+    pub main: bool,
+    /// 目前的解析度（點，「看起來像」的那個）；讀不到時 None。
+    pub resolution: Option<(u32, u32)>,
+    /// 實際輸出的像素；讀不到時 None。
+    pub pixels: Option<(u32, u32)>,
+    /// 更新率（Hz）；讀不到時 None。
+    pub refresh_hz: Option<f32>,
+    /// 亮度滑桿（%，DisplayServices）；外接螢幕通常讀不到。
+    pub brightness: Option<f32>,
 }
 
 /// 一個已連線的藍牙裝置（system_profiler SPBluetoothDataType）。

@@ -240,6 +240,12 @@ impl Engine {
                 self.rec.push(keys::bw_unit(&u.name), u.gbps);
             }
         }
+        let media = sensors.and_then(|s| s.media);
+        if let Some(m) = &media {
+            self.rec.push_str(keys::MEDIA_ENCODE, m.encode);
+            self.rec.push_str(keys::MEDIA_DECODE, m.decode);
+            self.rec.push_str(keys::MEDIA_SCALER, m.scaler);
+        }
         let apps = sensors.and_then(|s| s.apps.clone());
         if let Some(a) = &apps {
             self.rec.push_str(keys::APPS_ENERGY, a.energy_total_w);
@@ -273,6 +279,8 @@ impl Engine {
             apps,
             ports,
             bluetooth: sensors.and_then(|s| s.bluetooth.clone()),
+            media,
+            displays: sensors.map(|s| s.displays.clone()).unwrap_or_default(),
             history: Arc::new(history),
         }
     }

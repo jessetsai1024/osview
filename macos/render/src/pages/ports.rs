@@ -2,7 +2,7 @@
 //! 下面列出已連線的藍牙裝置與電量。埠來自 IORegistry（IOPort、IOUSBHostDevice），對外供電來自電池的 PowerOutDetails
 //! （只有筆電有），每秒更新；藍牙來自 system_profiler，約每 15 秒更新。
 
-use osview_model::{BluetoothDevice, PortInfo, Snapshot, UsbDevice};
+use osview_model::{BluetoothDevice, DisplayInfo, PortInfo, Snapshot, UsbDevice};
 use skia_safe::{Canvas, Rect};
 
 use crate::format;
@@ -78,7 +78,7 @@ fn device_detail(d: &UsbDevice) -> String {
 /// 【行為】畫連接埠整頁。
 pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
     let connected = s.ports.iter().filter(|p| p.connected).count();
-    let y = pagekit::header(c, a, "連接埠", &format!("已連接 {connected}／{} 個　·　每秒更新", s.ports.len()));
+    let y = pagekit::header(c, a, "連接埠與裝置", &format!("埠已連接 {connected}／{} 個　·　每秒更新", s.ports.len()));
     let mut row_top = y;
     if s.ports.is_empty() {
         gfx::text(c, "這台機器讀不到連接埠資訊", a.left, y, 14.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
@@ -111,14 +111,18 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
         row_top += card_h + gap;
     }
 
+    // 下半部：左邊藍牙、右邊螢幕（右下角留給說明表）
     if let Some(devices) = &s.bluetooth {
-        draw_bluetooth(c, Rect::new(a.left, row_top + 6.0, a.left + a.width() * 0.58, a.bottom), devices);
+        draw_bluetooth(c, Rect::new(a.left, row_top + 6.0, a.left + a.width() * 0.5, a.bottom), devices);
+    }
+    if !s.displays.is_empty() {
+        draw_displays(c, Rect::new(a.left + a.width() * 0.54, row_top + 6.0, a.right, a.bottom - 130.0), &s.displays);
     }
 
     // 底部說明
     let spec: Vec<(String, String)> = vec![
         ("資料來源".to_string(), "IORegistry（IOPort、IOUSBHostDevice）".to_string()),
-        ("藍牙".to_string(), "system_profiler，約每 15 秒更新".to_string()),
+        ("藍牙、螢幕".to_string(), "system_profiler，約每 15 秒更新".to_string()),
         ("充電器".to_string(), "USB-PD 協商的上限，不是實際用量".to_string()),
         ("對外供電".to_string(), if s.battery.is_some() { "電池的 PowerOutDetails".to_string() } else { "這台讀不到".to_string() }),
     ];
@@ -163,6 +167,39 @@ fn draw_bluetooth(c: &Canvas, r: Rect, devices: &[BluetoothDevice]) {
                 gfx::fill_round(c, Rect::new(track.left, track.top, track.left + (track.width() * k).max(3.0), track.bottom), 3.0, battery_color(b.percent));
             }
             gfx::text(c, &pct, x + cell_w - 16.0, y + 22.0, 12.0, battery_color(b.percent), Face::Mono, TextAlign::Right);
+        }
+    }
+}
+
+/// 在 r 裡畫「螢幕」清單：名稱與種類、解析度與更新率、亮度滑桿。
+fn draw_displays(c: &Canvas, r: Rect, displays: &[DisplayInfo]) {
+    gfx::label(c, "螢幕", r.left, r.top, 12.0, theme::TEXT_DIM);
+    let row_h = 70.0;
+    for (i, d) in displays.iter().enumerate() {
+        let y = r.top + 24.0 + i as f32 * row_h;
+        if y + row_h > r.bottom + 20.0 {
+            break;
+        }
+        let title = if d.main && displays.len() > 1 { format!("{}（主螢幕）", d.name) } else { d.name.clone() };
+        let nw = gfx::text(c, &ellipsize(&title, 14.0, Face::UiBold, r.width() * 0.6), r.left, y, 14.0, theme::TEXT_STRONG, Face::UiBold, TextAlign::Left);
+        gfx::text(c, &d.kind, r.left + nw + 10.0, y + 2.0, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
+        let res = match (d.resolution, d.refresh_hz) {
+            (Some((w, h)), Some(hz)) => format!("{w} × {h} @ {hz:.0} Hz"),
+            (Some((w, h)), None) => format!("{w} × {h}"),
+            _ => "—".to_string(),
+        };
+        let px = d.pixels.filter(|p| Some(*p) != d.resolution).map_or(String::new(), |(w, h)| format!("（實際 {w} × {h}）"));
+        gfx::text(c, &format!("{res}{px}"), r.left, y + 22.0, 12.0, theme::TEXT_SOFT, Face::Ui, TextAlign::Left);
+        if let Some(b) = d.brightness {
+            let lw = gfx::text(c, "亮度", r.left, y + 42.0, 12.0, theme::TEXT_SOFT, Face::Ui, TextAlign::Left);
+            let v = format!("{b:.0}%");
+            let vw = gfx::measure(&v, 12.0, Face::Ui);
+            let track = Rect::new(r.left + lw + 8.0, y + 47.0, r.right - vw - 12.0, y + 53.0);
+            if track.width() > 8.0 {
+                gfx::fill_round(c, track, 3.0, with_alpha(theme::WHITE, 0.06));
+                gfx::fill_round(c, Rect::new(track.left, track.top, track.left + (track.width() * b / 100.0).max(3.0), track.bottom), 3.0, theme::BATTERY);
+            }
+            gfx::text(c, &v, r.right, y + 42.0, 12.0, theme::TEXT, Face::Ui, TextAlign::Right);
         }
     }
 }

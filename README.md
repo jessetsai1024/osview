@@ -14,7 +14,8 @@ MacBook 上會多一頁「電池」：電量、充電狀態、充放電功率、
 以及 CPU 叢集、GPU、Neural Engine 等各單元送出的流量。「App 排行」依 CPU 能耗列出自己的 App（同一個 .app 的 Helper 合併），
 附 CPU、GPU、記憶體與磁碟讀寫；root 與其他使用者的行程讀不到 CPU 細節，合計成一列（GPU 讀得到，列在「GPU 用最多」）。「連接埠」列出每個 USB-C 與 MagSafe 埠：
 連線狀態、正在用的傳輸（USB 2／3、DisplayPort、Thunderbolt）、充電器協商規格、對外供電與插著的 USB 裝置，
-下方是已連線藍牙裝置的電量（AirPods 的左右耳與充電盒，讀 system_profiler，約每 15 秒更新）。
+下方是已連線藍牙裝置的電量（AirPods 的左右耳與充電盒，讀 system_profiler，約每 15 秒更新）與螢幕（解析度、更新率、亮度）。
+Neural Engine 頁也畫出媒體引擎：硬體影片編碼（AVE）、解碼（AVD）、縮放（MSR）有在讀寫記憶體的時間比例。
 
 | 記憶體 | GPU | 功耗與散熱 |
 |---|---|---|

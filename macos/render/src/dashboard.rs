@@ -331,7 +331,9 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
     if let Some(a) = &s.ane {
         let h = hist(s, keys::ANE_ACTIVITY);
         let max = pages::ane::scale(a, h.as_deref());
-        list.push(SideItem { page: PageRef::new(PageKind::Ane, ""), name: "Neural Engine".into(), sub: s.static_info.cpu.name.clone(),
+        // 有媒體引擎時第二行改成它的摘要（例如「解碼 47%」），晶片名稱在頁面標題已經有了
+        let sub = s.media.as_ref().map_or_else(|| s.static_info.cpu.name.clone(), pages::ane::media_summary);
+        list.push(SideItem { page: PageRef::new(PageKind::Ane, ""), name: "Neural Engine".into(), sub,
             value: format!("{}（{}）", a.text(), if a.busy() { "運作中" } else { "閒置" }),
             color: theme::NPU, history: h, max });
     }
