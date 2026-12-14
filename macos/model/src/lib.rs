@@ -309,9 +309,10 @@ pub struct DiskSample {
     pub write_bps: f64,
     /// 容量（位元組，整顆磁碟）。
     pub capacity: u64,
-    /// 開機磁區所在容器已使用量（位元組）；不是開機磁碟時是 None。
+    /// 這顆磁碟上已掛載的磁區合計已使用量（位元組）：APFS 容器算一次（不管裡面有幾個磁區），其他格式每個磁區各算。
+    ///   沒有任何已掛載的磁區時是 None。
     pub volume_used: Option<u64>,
-    /// 開機磁區所在容器可用量（位元組）；不是開機磁碟時是 None。
+    /// 同上的合計可用量（位元組）；沒有任何已掛載的磁區時是 None。
     pub volume_free: Option<u64>,
     /// 是不是內建磁碟。
     pub internal: bool,
@@ -678,6 +679,19 @@ pub struct PortInfo {
     pub power_in: Option<PowerContract>,
     /// 插在這個埠上的 USB 裝置（接 Hub 時是 Hub 底下的裝置）。
     pub devices: Vec<UsbDevice>,
+    /// 接在這個埠上、正在輸出畫面的螢幕（埠的 DisplayPort 傳輸回報的；HDMI 埠在系統裡也走 DisplayPort）。
+    pub displays: Vec<PortDisplay>,
+}
+
+/// 接在某個埠上的一台螢幕。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortDisplay {
+    /// 螢幕名稱（EDID 裡的），例如「ASUS VA32U」。
+    pub name: String,
+    /// 連線速率說明，例如「8.1 Gbps (HBR3)」；讀不到時空字串。
+    pub link: String,
+    /// 使用的通道數（1、2、4）；讀不到時 0。
+    pub lanes: u32,
 }
 
 /// 充電器協商出的供電規格（USB-PD 的 WinningPowerSourceOption）。

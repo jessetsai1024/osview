@@ -2,7 +2,7 @@
 //! 下面列出已連線的藍牙裝置與電量。埠來自 IORegistry（IOPort、IOUSBHostDevice），對外供電來自電池的 PowerOutDetails
 //! （只有筆電有），每秒更新；藍牙來自 system_profiler，約每 15 秒更新（巧控配件的電量另外從 IORegistry 補）。
 
-use osview_model::{BluetoothDevice, DisplayInfo, PortInfo, Snapshot, UsbDevice};
+use osview_model::{BluetoothDevice, DisplayInfo, PortDisplay, PortInfo, Snapshot, UsbDevice};
 use skia_safe::{Canvas, Rect};
 
 use crate::format;
@@ -61,14 +61,31 @@ fn card_lines(s: &Snapshot, p: &PortInfo) -> Vec<(String, skia_safe::Color, bool
     if let Some(out) = s.battery.as_ref().and_then(|b| b.ports.iter().find(|o| p.kind == "USB-C" && o.index == p.number)) {
         lines.push((format!("對外供電 {}（{:.0} V · {:.2} A）", format::watts(Some(out.watts)), out.volts, out.amps), theme::POWER, false));
     }
+    for d in &p.displays {
+        lines.push((d.name.clone(), theme::TEXT_STRONG, true));
+        lines.push((display_detail(d), theme::TEXT_DIM, false));
+    }
     for d in &p.devices {
         lines.push((d.name.clone(), theme::TEXT_STRONG, true));
         lines.push((device_detail(d), theme::TEXT_DIM, false));
     }
-    if p.connected && p.devices.is_empty() && p.power_in.is_none() && !p.transports.is_empty() {
+    if p.connected && p.devices.is_empty() && p.displays.is_empty() && p.power_in.is_none() && !p.transports.is_empty() {
         lines.push(("（沒有認得的 USB 裝置）".to_string(), theme::TEXT_DIM, false));
     }
     lines
+}
+
+/// 「螢幕 · 8.1 Gbps（HBR3）× 4 通道」；速率或通道數讀不到時省略那一段。
+fn display_detail(d: &PortDisplay) -> String {
+    let mut s = "螢幕".to_string();
+    if !d.link.is_empty() {
+        s += &format!(" · {}", d.link.replace(" (", "（").replace(')', "）"));
+    }
+    if d.lanes > 0 {
+        // 全形括號自己帶空白，後面直接接「×」才不會空太開
+        s += &format!("{}× {} 通道", if d.link.is_empty() { " " } else { "" }, d.lanes);
+    }
+    s
 }
 
 fn device_detail(d: &UsbDevice) -> String {
@@ -111,12 +128,17 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
         row_top += card_h + gap;
     }
 
-    // 下半部：左邊藍牙、右邊螢幕（右下角留給說明表）
+    // 下半部：左邊藍牙、右邊螢幕；兩邊各自畫到頁底，說明表找空位放（見下面）
+    let list_top = row_top + 6.0;
+    let mut bt_end = list_top;
     if let Some(devices) = &s.bluetooth {
-        draw_bluetooth(c, Rect::new(a.left, row_top + 6.0, a.left + a.width() * 0.5, a.bottom), devices);
+        draw_bluetooth(c, Rect::new(a.left, list_top, a.left + a.width() * 0.5, a.bottom), devices);
+        bt_end = list_top + 24.0 + devices.len().max(1) as f32 * BT_ROW_H;
     }
+    let mut disp_end = list_top;
     if !s.displays.is_empty() {
-        draw_displays(c, Rect::new(a.left + a.width() * 0.54, row_top + 6.0, a.right, a.bottom - 130.0), &s.displays);
+        draw_displays(c, Rect::new(a.left + a.width() * 0.54, list_top, a.right, a.bottom), &s.displays);
+        disp_end = list_top + 24.0 + s.displays.len() as f32 * DISPLAY_ROW_H - 10.0;
     }
 
     // 底部說明
@@ -127,9 +149,20 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
         ("充電器".to_string(), "USB-PD 協商的上限，不是實際用量".to_string()),
         ("對外供電".to_string(), if s.battery.is_some() { "電池的 PowerOutDetails".to_string() } else { "這台讀不到".to_string() }),
     ];
+    // 說明表是這頁最不要緊的：右下角放得下就放右下，否則放左邊藍牙清單下面，兩邊都會蓋到清單就不畫
     let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
-    gfx::spec_table(c, a.right, a.bottom - spec_h, &spec);
+    let spec_top = a.bottom - spec_h;
+    if disp_end + 8.0 <= spec_top {
+        gfx::spec_table(c, a.right, spec_top, &spec);
+    } else if bt_end + 8.0 <= spec_top {
+        gfx::spec_table(c, a.left + a.width() * 0.5, spec_top, &spec);
+    }
 }
+
+/// 藍牙清單每個裝置佔的高度。
+const BT_ROW_H: f32 = 50.0;
+/// 螢幕清單每台螢幕佔的高度。
+const DISPLAY_ROW_H: f32 = 70.0;
 
 /// 【行為】藍牙電量的顏色：20% 以下警告色、10% 以下危險色，其他用藍牙區塊的藍色。
 fn battery_color(percent: f32) -> skia_safe::Color {
@@ -143,7 +176,7 @@ fn draw_bluetooth(c: &Canvas, r: Rect, devices: &[BluetoothDevice]) {
         gfx::text(c, "目前沒有連線中的藍牙裝置", r.left, r.top + 24.0, 13.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
         return;
     }
-    let row_h = 50.0;
+    let row_h = BT_ROW_H;
     for (i, d) in devices.iter().enumerate() {
         let y = r.top + 24.0 + i as f32 * row_h;
         if y + row_h > r.bottom {
@@ -175,7 +208,7 @@ fn draw_bluetooth(c: &Canvas, r: Rect, devices: &[BluetoothDevice]) {
 /// 在 r 裡畫「螢幕」清單：名稱與種類、解析度與更新率、亮度滑桿。
 fn draw_displays(c: &Canvas, r: Rect, displays: &[DisplayInfo]) {
     gfx::label(c, "螢幕", r.left, r.top, 12.0, theme::TEXT_DIM);
-    let row_h = 70.0;
+    let row_h = DISPLAY_ROW_H;
     for (i, d) in displays.iter().enumerate() {
         let y = r.top + 24.0 + i as f32 * row_h;
         if y + row_h > r.bottom + 20.0 {

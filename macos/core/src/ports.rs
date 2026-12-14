@@ -7,7 +7,7 @@ use core_foundation_sys::base::{CFGetTypeID, CFTypeRef};
 use core_foundation_sys::dictionary::CFDictionaryRef;
 
 use crate::ffi::*;
-use osview_model::{PortInfo, PowerContract, UsbDevice};
+use osview_model::{PortDisplay, PortInfo, PowerContract, UsbDevice};
 
 /// 一個 USB 裝置與它所在的埠（埠的 Description，例如「Port-USB-C@2」；找不到時 None）。
 pub(crate) struct LocatedDevice {
@@ -41,7 +41,7 @@ pub(crate) fn usb_devices() -> Vec<LocatedDevice> {
     out
 }
 
-/// 【行為】列出所有實體連接埠（IOPort），依種類與編號排序，各自附上插著的 USB 裝置與協商的充電規格。
+/// 【行為】列出所有實體連接埠（IOPort），依種類與編號排序，各自附上插著的 USB 裝置、正在輸出畫面的螢幕與協商的充電規格。
 ///   沒有任何 IOPort 時回空的。
 pub(crate) fn read_ports() -> Vec<PortInfo> {
     let devices = usb_devices();
@@ -61,14 +61,38 @@ pub(crate) fn read_ports() -> Vec<PortInfo> {
                 supported: transports(dict_get(p, "TransportsSupported")),
                 power_in: None,
                 devices: devices.iter().filter(|d| d.port.as_deref() == Some(id.as_str())).map(|d| d.device.clone()).collect(),
+                displays: Vec::new(),
                 id,
             });
         });
         let Some(mut info) = info else { continue };
         info.power_in = power_contract(&port);
+        info.displays = port_displays(&port);
         out.push(info);
     }
     out.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.number.cmp(&b.number)));
+    out
+}
+
+/// 埠底下的 DisplayPort 傳輸節點（IOPortTransportStateDisplayPort）裡，Active 而且有 ProductName 的螢幕。
+fn port_displays(port: &IoObject) -> Vec<PortDisplay> {
+    let mut out = Vec::new();
+    for t in port.children(c"IOService") {
+        if !t.conforms_to(c"IOPortTransportStateDisplayPort") {
+            continue;
+        }
+        t.with_properties(|p| {
+            let name = cf_string(dict_get(p, "ProductName")).unwrap_or_default();
+            if cf_bool(dict_get(p, "Active")) != Some(true) || name.trim().is_empty() {
+                return;
+            }
+            out.push(PortDisplay {
+                name: name.trim().to_string(),
+                link: cf_string(dict_get(p, "LinkRateDescription")).unwrap_or_default(),
+                lanes: cf_i64(dict_get(p, "LaneCount")).unwrap_or(0).max(0) as u32,
+            });
+        });
+    }
     out
 }
 
@@ -144,5 +168,9 @@ mod tests {
 //   Port-MagSafe 3@1（Type11）。MagSafe 的編號也是 1，所以埠用 Description 當 id，不能只用編號。
 //   充電器接 MagSafe 時，Port-MagSafe 3@1/Power In/USB-PD 有 WinningPowerSourceOption（20 V、2.99 A、59.8 W）；
 //   Brick ID 那個電源沒有。iPhone 15 接 USB-C 2：TransportsActive = CC、USB2，UsbLinkSpeed 480000000。
-//   Mac mini 等桌機的 IOPort 種類（HDMI、Thunderbolt 前後孔）沒看過。
+// 2026-12-14 M4 Mac mini（Mac16,10）：Port-HDMI@1（AppleHDMIPortController）、
+//   USB-C@1／2／4 支援 Thunderbolt，USB-C@5／6 只有 USB 2／3（前面兩孔），沒有 USB-C@3。
+//   螢幕名稱在埠的子節點 IOPortTransportStateDisplayPort 的 ProductName（HDMI 埠也是 DisplayPort 傳輸，
+//   BranchDeviceID「pHDMIg」是內部轉接晶片）；LinkRateDescription「8.1 Gbps (HBR3)」、LaneCount 4。
+//   這些節點也有 EDID 和螢幕序號，別整包轉出去。
 // #endregion
