@@ -1,11 +1,11 @@
-//! 使用者設定（取樣頻率、曲線前進速度、畫面更新率）。從 Windows Rust 版移植，前兩項的欄位名稱與 Windows 版相同，存放位置換成 Mac 的慣例。
+//! 使用者設定（取樣頻率、曲線前進速度、畫面更新率、光暈開關）。從 Windows Rust 版移植，前兩項的欄位名稱與 Windows 版相同，存放位置換成 Mac 的慣例。
 
 use std::path::PathBuf;
 
 use osview_model::{ALLOWED_RATES, ALLOWED_SPEEDS, DEFAULT_RATE, DEFAULT_SPEED};
 use serde::{Deserialize, Serialize};
 
-/// 【職責】使用者設定，存在 ~/Library/Application Support/OSView/settings.json，取樣頻率與曲線速度的欄位名稱與 Windows 版相同，畫面更新率是 Mac 版才有的。
+/// 【職責】使用者設定，存在 ~/Library/Application Support/OSView/settings.json，取樣頻率與曲線速度的欄位名稱與 Windows 版相同，畫面更新率與光暈開關是 Mac 版才有的。
 /// 【生命週期】主視窗啟動時 load 一次；使用者改設定時改欄位再 save。
 /// 【設計備註】讀寫失敗一律退回預設值、不回報錯誤：設定檔壞掉不該讓監看程式開不起來。
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +19,9 @@ pub struct Settings {
     /// 畫面更新率（每秒畫幾格）；不在 ALLOWED_FPS 裡的值（含舊設定檔沒有這欄）會在 load 時改回 DEFAULT_FPS。
     #[serde(rename = "FramesPerSecond", default = "default_fps")]
     pub frames_per_second: u32,
+    /// 光暈效果是否打開；舊設定檔沒有這欄時是 true。
+    #[serde(rename = "Glow", default = "default_glow")]
+    pub glow: bool,
 }
 
 /// 可選的畫面更新率（每秒格數），由快到慢；標題列依這個順序列出。
@@ -29,9 +32,10 @@ pub const DEFAULT_FPS: u32 = 30;
 fn default_rate() -> u32 { DEFAULT_RATE }
 fn default_speed() -> u32 { DEFAULT_SPEED }
 fn default_fps() -> u32 { DEFAULT_FPS }
+fn default_glow() -> bool { true }
 
 impl Default for Settings {
-    fn default() -> Self { Self { samples_per_second: DEFAULT_RATE, curve_speed: DEFAULT_SPEED, frames_per_second: DEFAULT_FPS } }
+    fn default() -> Self { Self { samples_per_second: DEFAULT_RATE, curve_speed: DEFAULT_SPEED, frames_per_second: DEFAULT_FPS, glow: true } }
 }
 
 impl Settings {

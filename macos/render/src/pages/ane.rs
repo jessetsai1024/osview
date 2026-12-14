@@ -131,11 +131,13 @@ fn idle_pill(c: &Canvas, card: Rect, time: f64) {
     // 呼吸燈：2.4 秒一個週期
     let breath = 0.35 + 0.65 * (0.5 + 0.5 * (time * std::f64::consts::PI * 2.0 / 2.4).cos()) as f32;
     let dot = Point::new(r.left + 22.0, r.center_y());
-    let mut g = Paint::default();
-    g.set_color(with_alpha(theme::NPU, breath));
-    g.set_anti_alias(true);
-    g.set_mask_filter(gfx::blur(4.0));
-    c.draw_circle(dot, 6.0, &g);
+    if gfx::glow_enabled() {
+        let mut g = Paint::default();
+        g.set_color(with_alpha(theme::NPU, breath));
+        g.set_anti_alias(true);
+        g.set_mask_filter(gfx::blur(4.0));
+        c.draw_circle(dot, 6.0, &g);
+    }
     let mut p = Paint::default();
     p.set_color(with_alpha(theme::NPU, breath));
     p.set_anti_alias(true);

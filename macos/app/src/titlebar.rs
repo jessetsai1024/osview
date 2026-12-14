@@ -1,4 +1,4 @@
-//! 自繪標題列：圖示、標題、「畫面更新」「更新頻率」「曲線速度」三排選鈕、提示框。
+//! 自繪標題列：圖示、標題、「光暈」「畫面更新」「更新頻率」「曲線速度」四排選鈕、提示框。
 //! 從 Windows Rust 版移植；Mac 的紅黃綠視窗按鈕由系統畫在左邊，所以這裡不畫最小化／最大化／關閉鈕，
 //! 圖示與標題往右讓出 TRAFFIC_LIGHTS_WIDTH。
 
@@ -23,6 +23,8 @@ pub enum Target {
     Speed(u32),
     /// 「畫面更新」的某一顆選鈕（每秒格數）。
     Fps(u32),
+    /// 「光暈」的開（true）或關（false）。
+    Glow(bool),
 }
 
 impl Target {
@@ -32,6 +34,8 @@ impl Target {
             Target::Rate(r) => format!("每秒取樣 {r} 次"),
             Target::Speed(v) => format!("曲線涵蓋過去 {}", osview_render::format::window(osview_model::window_seconds_for(v))),
             Target::Fps(f) => format!("畫面每秒重畫 {f} 次"),
+            Target::Glow(true) => "卡片、曲線、大數字帶光暈".to_string(),
+            Target::Glow(false) => "不畫光暈：OSView 自己約省 17% 耗電".to_string(),
         }
     }
 }
@@ -52,10 +56,12 @@ pub struct Layout {
     speed_unit_x: f32,
     fps_label_x: f32,
     fps_unit_x: f32,
+    glow_group: Rect,
+    glow_label_x: f32,
 }
 
 impl Layout {
-    /// 【行為】依視窗寬度（DIP）排版：右邊留 16 DIP，往左依序是「曲線速度」「更新頻率」「畫面更新」三組選鈕。
+    /// 【行為】依視窗寬度（DIP）排版：右邊留 16 DIP，往左依序是「曲線速度」「更新頻率」「畫面更新」「光暈」四組選鈕。
     pub fn new(width: f32) -> Layout {
         let mut l = Layout { width, ..Default::default() };
         let x = width - 16.0;
@@ -71,6 +77,9 @@ impl Layout {
         l.fps_group = g;
         l.fps_label_x = lx;
         l.fps_unit_x = ux;
+        let (g, lx, _) = group(&mut l.targets, lx - 18.0, "光暈", "", &[Target::Glow(true), Target::Glow(false)]);
+        l.glow_group = g;
+        l.glow_label_x = lx;
         l
     }
 
@@ -80,13 +89,13 @@ impl Layout {
     }
 }
 
-// 由右往左排一組「標籤 [選鈕們] 單位」，right 是這組的右緣；回傳選鈕外框、標籤左緣、單位左緣
+// 由右往左排一組「標籤 [選鈕們] 單位」（單位可以是空的），right 是這組的右緣；回傳選鈕外框、標籤左緣、單位左緣
 fn group(targets: &mut Vec<(Rect, Target)>, right: f32, label: &str, unit: &str, items: &[Target]) -> (Rect, f32, f32) {
     let unit_w = gfx::measure(unit, CHIP_FONT, Face::Ui);
     let unit_x = right - unit_w;
     let widths: Vec<f32> = items.iter().map(|t| chip_width(&chip_text(*t))).collect();
     let chips_w: f32 = widths.iter().sum::<f32>() + 4.0;
-    let group_right = unit_x - 8.0;
+    let group_right = if unit.is_empty() { right } else { unit_x - 8.0 };
     let group_left = group_right - chips_w;
     let top = (HEIGHT - CHIP_H - 4.0) / 2.0;
     let mut cx = group_left + 2.0;
@@ -99,7 +108,10 @@ fn group(targets: &mut Vec<(Rect, Target)>, right: f32, label: &str, unit: &str,
 }
 
 fn chip_text(t: Target) -> String {
-    match t { Target::Rate(v) | Target::Speed(v) | Target::Fps(v) => v.to_string() }
+    match t {
+        Target::Rate(v) | Target::Speed(v) | Target::Fps(v) => v.to_string(),
+        Target::Glow(on) => if on { "開" } else { "關" }.to_string(),
+    }
 }
 
 fn chip_width(text: &str) -> f32 { (gfx::measure(text, CHIP_FONT, Face::Ui) + 16.0).max(26.0) }
@@ -112,6 +124,8 @@ pub struct State {
     pub speed: u32,
     /// 目前的畫面更新率（每秒格數）。
     pub fps: u32,
+    /// 光暈是否打開。
+    pub glow: bool,
     /// 滑鼠停在哪顆選鈕上。
     pub hover: Option<Target>,
 }
@@ -144,6 +158,7 @@ pub fn draw(c: &Canvas, layout: &Layout, st: &State) {
         ("更新頻率", "次/秒", layout.rate_group, layout.rate_label_x, layout.rate_unit_x),
         ("曲線速度", "倍", layout.speed_group, layout.speed_label_x, layout.speed_unit_x),
         ("畫面更新", "格/秒", layout.fps_group, layout.fps_label_x, layout.fps_unit_x),
+        ("光暈", "", layout.glow_group, layout.glow_label_x, layout.glow_group.right),
     ] {
         gfx::text(c, label, lx, centered(CHIP_FONT), CHIP_FONT, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
         gfx::text(c, unit, ux, centered(CHIP_FONT), CHIP_FONT, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
@@ -151,11 +166,11 @@ pub fn draw(c: &Canvas, layout: &Layout, st: &State) {
     }
 
     for (r, t) in &layout.targets {
-        let (Target::Rate(v) | Target::Speed(v) | Target::Fps(v)) = *t;
-        let checked = match t {
-            Target::Rate(_) => v == st.rate,
-            Target::Speed(_) => v == st.speed,
-            Target::Fps(_) => v == st.fps,
+        let checked = match *t {
+            Target::Rate(v) => v == st.rate,
+            Target::Speed(v) => v == st.speed,
+            Target::Fps(v) => v == st.fps,
+            Target::Glow(on) => on == st.glow,
         };
         let (fill, fg) = if checked {
             (Some(with_alpha(theme::P_CORE, 0x33 as f32 / 255.0)), theme::P_CORE)
@@ -165,7 +180,7 @@ pub fn draw(c: &Canvas, layout: &Layout, st: &State) {
             (None, theme::TEXT_DIM)
         };
         if let Some(f) = fill { gfx::fill_round(c, *r, 4.0, f); }
-        gfx::text(c, &v.to_string(), r.center_x(), r.top + (CHIP_H - text_h(CHIP_FONT)) / 2.0, CHIP_FONT, fg, Face::Ui, TextAlign::Center);
+        gfx::text(c, &chip_text(*t), r.center_x(), r.top + (CHIP_H - text_h(CHIP_FONT)) / 2.0, CHIP_FONT, fg, Face::Ui, TextAlign::Center);
     }
 }
 
@@ -188,3 +203,18 @@ fn text_h(size: f32) -> f32 {
 }
 
 fn centered(size: f32) -> f32 { (HEIGHT - text_h(size)) / 2.0 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 最小視窗寬度（1240）時，最左邊那組選鈕（光暈）的標籤不能壓到左邊的「OSView 系統監看」。
+    #[test]
+    fn groups_fit_beside_the_title_at_min_width() {
+        let l = Layout::new(1240.0);
+        let title_right = TRAFFIC_LIGHTS_WIDTH + 40.0 + gfx::measure("OSView 系統監看", 13.0, Face::Ui);
+        eprintln!("標題右緣 {title_right:.0}，光暈標籤左緣 {:.0}", l.glow_label_x);
+        assert!(l.glow_label_x > title_right + 16.0);
+        assert_eq!(l.targets.iter().filter(|(_, t)| matches!(t, Target::Glow(_))).count(), 2);
+    }
+}

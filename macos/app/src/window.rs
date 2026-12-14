@@ -14,7 +14,7 @@ use objc2_foundation::{NSData, NSPoint};
 use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLPixelFormat};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use osview_core::Sampler;
-use osview_render::Dashboard;
+use osview_render::{gfx, Dashboard};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use skia_safe::gpu::{self, backend_render_targets, mtl, DirectContext, SurfaceOrigin};
 use skia_safe::{ColorType, Point, Rect, Size};
@@ -85,6 +85,7 @@ pub fn run(sampler: Arc<Sampler>, settings: Settings) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut dash = Dashboard::new();
     dash.speed = settings.curve_speed;
+    gfx::set_glow(settings.glow);
     let mut app = App {
         sampler,
         settings,
@@ -194,6 +195,11 @@ impl App {
                     self.settings.frames_per_second = f;
                     self.settings.save();
                 }
+                Some(Target::Glow(on)) => {
+                    gfx::set_glow(on);
+                    self.settings.glow = on;
+                    self.settings.save();
+                }
                 Some(Target::Speed(v)) => {
                     self.dash.speed = v;
                     self.settings.curve_speed = v;
@@ -296,6 +302,7 @@ impl App {
                 rate: self.sampler.samples_per_second(),
                 speed: self.dash.speed,
                 fps: self.settings.frames_per_second,
+                glow: self.settings.glow,
                 hover,
             });
             canvas.save();
@@ -420,6 +427,9 @@ fn center_traffic_lights(window: &Window) {
 //   成本分散在幾百個繪圖動作上。OSVIEW_PROFILE=1 會每 5 秒印出耗時。
 //   能耗指標（top 的 POWER）：60 fps 時本程式約 33、WindowServer 約 31；30 fps 時約 17、22；沒開時 WindowServer 約 10。
 //   Jesse 看了這組數字後決定加「畫面更新」選鈕（後來又加 20／15／10）、預設 30（不是 Windows 版的固定 60）。別改回固定 60。
+// 2026-12-14 光暈開關實測（M4 Mac mini、20 格/秒、開／關交替各兩輪、top 的 POWER 每輪 6 筆平均）：
+//   本程式 15.2 → 12.6（約省 17%），每格 3.9 ms 對 5.0 ms，Skia 快取 28 → 13.5 MB；WindowServer 兩者都約 46，沒變。
+//   Jesse 看了決定做成標題列「光暈」選鈕、預設開（設定檔 Glow）。省電主要還是靠降畫面更新率。
 // 2026-12-10 用 screencapture 截圖驗顏色時，PNG 的數值是「螢幕色彩空間」的，直接讀會以為顏色被沖淡
 //   （#3fd0ff 讀成 #91cbfa）；要先用 PNG 內附的 ICC 描述檔轉回 sRGB 再比。畫面本身是對的。
 // #endregion

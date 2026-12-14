@@ -24,6 +24,20 @@ thread_local! {
 
 const GLOW_LAYERS: [(f32, f32); 3] = [(6.0, 0.06), (3.5, 0.12), (1.6, 0.28)];
 
+/// 光暈總開關，預設開；見 set_glow。
+static GLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// 【行為】打開或關掉所有光暈：卡片外光暈、曲線的發光層、儀表弧與大數字的模糊光暈、圖例小方塊與記憶體條的光暈。
+///   關掉時這些效果直接不畫，形狀、顏色、文字都不變。任何執行緒都能呼叫，下一格畫面生效。
+pub fn set_glow(on: bool) {
+    GLOW.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 光暈目前是否打開（set_glow 設的值，預設 true）。頁面自己畫光暈時要先看這個。
+pub fn glow_enabled() -> bool {
+    GLOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// 【行為】取得（並快取）指定字型與大小的 Font；同樣的參數共用同一份設定（次像素定位、次像素反鋸齒）。
 pub fn font(face: Face, size: f32) -> Font {
     FONTS.with(|f| {
@@ -78,13 +92,15 @@ pub fn label(c: &Canvas, s: &str, x: f32, y_top: f32, size: f32, color: Color) -
     text(c, s, x, y_top, size, color, Face::Ui, Align::Left)
 }
 
-/// 【行為】同 text，但多畫一層同色的模糊光暈（大數字用）。
+/// 【行為】同 text，但多畫一層同色的模糊光暈（大數字用）；光暈關掉（set_glow）時跟 text 一樣。
 pub fn glow_text(c: &Canvas, s: &str, x: f32, y_top: f32, size: f32, color: Color, glow: Color, face: Face, align: Align) -> f32 {
     let f = font(face, size);
     let baseline = y_top - f.metrics().1.ascent;
-    let mut g = paint(glow);
-    g.set_mask_filter(blur(size * 0.18));
-    c.draw_str_align(s, (x, baseline), &f, &g, align);
+    if glow_enabled() {
+        let mut g = paint(glow);
+        g.set_mask_filter(blur(size * 0.18));
+        c.draw_str_align(s, (x, baseline), &f, &g, align);
+    }
     text(c, s, x, y_top, size, color, face, align)
 }
 
@@ -104,10 +120,10 @@ pub fn stroke_round(c: &Canvas, r: Rect, radius: f32, color: Color, width: f32) 
     c.draw_round_rect(inset, radius, radius, &stroke(color, width));
 }
 
-/// 【行為】畫圖表卡片：外光暈（glow_blur 為 0 或 glow_color 透明時不畫）、不透明底、邊框。
+/// 【行為】畫圖表卡片：外光暈（glow_blur 為 0、glow_color 透明或光暈關掉時不畫）、不透明底、邊框。
 ///   光暈與邊框的強度由呼叫端依負載決定。
 pub fn card(c: &Canvas, r: Rect, radius: f32, border: Color, glow_blur: f32, glow_color: Color) {
-    if glow_blur > 0.5 && glow_color.a() > 0 {
+    if glow_blur > 0.5 && glow_color.a() > 0 && glow_enabled() {
         // 用 Normal 模糊畫在卡片後面、再用不透明的卡片底蓋掉內側；模糊強度取 2 的倍數，GPU 的模糊快取才能重複使用
         let sigma = ((glow_blur / 4.0).round() * 2.0).max(1.0);
         let mut g = paint(glow_color);
@@ -145,7 +161,7 @@ impl Default for SeriesStyle {
     fn default() -> Self { Self { fill: true, glow: true, dashed: false, width: 1.6 } }
 }
 
-/// 【行為】在矩形內畫一條時間序列（最右邊是現在、往左是較舊的取樣），可選擇漸層填色、光暈、虛線。
+/// 【行為】在矩形內畫一條時間序列（最右邊是現在、往左是較舊的取樣），可選擇漸層填色、光暈（光暈總開關關掉時不畫）、虛線。
 ///   values 由舊到新排列，最後一格是最新一筆；長度減 2 視為矩形寬度內的取樣間隔數，所以點距固定。
 ///   NaN 的格子會讓曲線斷開。數值依 max 正規化，超過的截在頂端。
 ///   frac（-1～1）是曲線往左平移幾個點距，達成平滑捲動：0 時最新一點在右緣，-1 時最新一點在右緣外一格、
@@ -183,7 +199,7 @@ pub fn series(c: &Canvas, r: Rect, values: Option<&[f32]>, max: f32, color: Colo
                 c.draw_path(&area, &fp);
             }
         }
-        if style.glow {
+        if style.glow && glow_enabled() {
             // 光暈用三層由寬到窄的半透明描邊疊出來，不用模糊遮罩：曲線每影格都在平移，
             // 模糊遮罩會讓 GPU 後端為每一個新形狀建快取，記憶體一路漲
             let mut gp = stroke(color, style.width);
@@ -205,7 +221,7 @@ pub fn series(c: &Canvas, r: Rect, values: Option<&[f32]>, max: f32, color: Colo
 }
 
 /// 【行為】畫環狀或弧形儀表：先畫整段淡色軌道，再從 start_deg 起畫 fraction（0～1）比例的亮色弧。
-///   sweep_deg 是整條軌道的角度（360 是完整圓環，270 是溫度計式的弧）；glow 為 true 時亮色弧帶模糊光暈。
+///   sweep_deg 是整條軌道的角度（360 是完整圓環，270 是溫度計式的弧）；glow 為 true 且光暈開著時亮色弧帶模糊光暈。
 pub fn ring(c: &Canvas, center: Point, radius: f32, stroke_w: f32, fraction: f32, color: Color, start_deg: f32, sweep_deg: f32, glow: bool) {
     let oval = Rect::new(center.x - radius, center.y - radius, center.x + radius, center.y + radius);
     let mut track = stroke(with_alpha(theme::WHITE, 0.07), stroke_w);
@@ -214,7 +230,7 @@ pub fn ring(c: &Canvas, center: Point, radius: f32, stroke_w: f32, fraction: f32
     let sweep = sweep_deg * fraction.clamp(0.0, 1.0);
     if sweep < 0.5 { return; }
     let a = arc(oval, start_deg, sweep);
-    if glow {
+    if glow && glow_enabled() {
         let mut g = stroke(with_alpha(color, 0.8), stroke_w);
         g.set_stroke_cap(PaintCap::Round);
         g.set_mask_filter(blur(5.0));
@@ -225,12 +241,14 @@ pub fn ring(c: &Canvas, center: Point, radius: f32, stroke_w: f32, fraction: f32
     c.draw_path(&a, &p);
 }
 
-/// 【行為】畫圖例用的發光小方塊（size × size），左上角在 (x, y)。
+/// 【行為】畫圖例用的發光小方塊（size × size），左上角在 (x, y)；光暈關掉時只畫方塊。
 pub fn chip(c: &Canvas, x: f32, y: f32, color: Color, size: f32) {
     let r = Rect::new(x, y, x + size, y + size);
-    let mut g = paint(with_alpha(color, 0.9));
-    g.set_mask_filter(blur(3.0));
-    c.draw_round_rect(r, 3.0, 3.0, &g);
+    if glow_enabled() {
+        let mut g = paint(with_alpha(color, 0.9));
+        g.set_mask_filter(blur(3.0));
+        c.draw_round_rect(r, 3.0, 3.0, &g);
+    }
     fill_round(c, r, 3.0, color);
 }
 

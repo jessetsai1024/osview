@@ -116,11 +116,13 @@ fn draw_composition(c: &Canvas, bar: Rect, m: &MemorySample) {
     gfx::clip_round(c, bar, 8.0);
 
     let r_app = Rect::new(bar.left, bar.top, bar.left + w(m.app), bar.bottom);
-    let mut glow = Paint::default();
-    glow.set_color(with_alpha(theme::MEMORY, 0.7));
-    glow.set_mask_filter(gfx::blur(8.0));
-    glow.set_anti_alias(true);
-    c.draw_rect(r_app, &glow);
+    if gfx::glow_enabled() {
+        let mut glow = Paint::default();
+        glow.set_color(with_alpha(theme::MEMORY, 0.7));
+        glow.set_mask_filter(gfx::blur(8.0));
+        glow.set_anti_alias(true);
+        c.draw_rect(r_app, &glow);
+    }
     let colors = [Color4f::from(APP_TOP), Color4f::from(APP_BOTTOM)];
     let grad = Gradient::new(Colors::new(&colors, None, TileMode::Clamp, None), Interpolation::default());
     if let Some(shader) = shaders::linear_gradient(((0.0, bar.top), (0.0, bar.bottom)), &grad, None) {
