@@ -70,3 +70,11 @@ impl GpuReader {
         })
     }
 }
+
+// #region AI-NOTES
+// AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
+// 2026-12-14 M4 Mac mini 跟 sudo powermetrics 逐秒對照（Metal 運算負載：閒置／一半時間忙／全速，各 10 秒）：
+//   GPU 瓦數（IOReport GPU Energy）很準：閒置 0.04～0.08 對 0.04～0.08 W、一半 4.5～4.9 對 4.5～4.9 W、全速 12.2 對 12.2 W。
+//   使用率不一樣：一半負載時這裡的 Device Utilization 是 82%，powermetrics 的 GPU HW active residency 約 51%；
+//   全速兩邊都約 100%、閒置都在 0～7%。Device Utilization 在部分負載時偏高，原因未驗證。負載程式在 /tmp/osview-scratch/gpuload.swift（暫存）。
+// #endregion
