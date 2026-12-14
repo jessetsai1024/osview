@@ -1,5 +1,6 @@
-//! App 排行頁：依 CPU 能耗排序的 App 表（行程數、CPU、GPU、CPU 能耗、記憶體、磁碟讀寫），讀不到的系統行程合計一列，
-//! 下方是「記憶體用最多」「GPU 用最多」（GPU 連 root 行程都讀得到）與說明表。資料來自 proc_pid_rusage，每秒更新；只讀得到自己的行程。
+//! App 排行頁：依 CPU 能耗排序的 App 表（行程數、CPU、GPU、CPU 能耗、記憶體、磁碟讀寫、網路收送），讀不到的系統行程合計一列，
+//! 下方是「記憶體用最多」「GPU 用最多」（GPU 連 root 行程都讀得到）與說明表。資料來自 proc_pid_rusage，每秒更新
+//! （網路來自 nettop，約每 5 秒）；只讀得到自己的行程。
 
 use osview_model::{AppUsage, AppsSample, SleepBlocker, Snapshot};
 use skia_safe::Rect;
@@ -21,7 +22,7 @@ pub fn energy_text(w: f32) -> String {
 
 /// 【行為】畫 App 排行整頁。
 pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
-    let y = pagekit::header(c, a, "App 排行", &format!("你的行程 {}／{} 個　·　每秒更新", apps.readable, apps.total));
+    let y = pagekit::header(c, a, "App 排行", &format!("你的行程 {}／{} 個　·　每秒更新（網路約每 5 秒）", apps.readable, apps.total));
 
     // 底部三欄（記憶體、GPU、阻止睡眠）各列 MEM_ROWS 個，上面一行說明
     let bottom_h = MEM_ROWS as f32 * 24.0 + 24.0;
@@ -30,14 +31,15 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
 
     // 欄位：名稱靠左，其他靠右對齊在各自的右緣
     let w = a.width();
-    let x_disk = a.right;
-    let x_mem = a.right - 0.17 * w;
-    let x_energy_text = a.right - 0.27 * w;
-    let x_energy_bar = (x_energy_text - 0.2 * w, x_energy_text - 0.095 * w);
+    let x_net = a.right;
+    let x_disk = a.right - 0.165 * w;
+    let x_mem = x_disk - 0.165 * w;
+    let x_energy_text = x_mem - 0.09 * w;
+    let x_energy_bar = (x_energy_text - 0.15 * w, x_energy_text - 0.075 * w);
     let x_gpu = x_energy_bar.0 - 0.03 * w;
-    let x_cpu = x_gpu - 0.075 * w;
-    let x_procs = x_cpu - 0.075 * w;
-    let name_w = x_procs - 0.05 * w - a.left;
+    let x_cpu = x_gpu - 0.07 * w;
+    let x_procs = x_cpu - 0.065 * w;
+    let name_w = x_procs - 0.045 * w - a.left;
     let head = |t: &str, x: f32, align: TextAlign| gfx::text(c, t, x, y, 12.0, theme::TEXT_DIM, Face::Ui, align);
     head("App", a.left, TextAlign::Left);
     head("行程", x_procs, TextAlign::Right);
@@ -45,7 +47,8 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
     head("GPU", x_gpu, TextAlign::Right);
     head("CPU 能耗", x_energy_text, TextAlign::Right);
     head("記憶體", x_mem, TextAlign::Right);
-    head("磁碟 讀／寫", x_disk, TextAlign::Right);
+    head("磁碟 每秒讀／寫", x_disk, TextAlign::Right);
+    head("網路 每秒收／送", x_net, TextAlign::Right);
 
     let rows_top = y + 22.0;
     // 最後一列留給「系統與其他使用者」；表格只列讀得到 CPU 的（自己的）App，只有 GPU 的系統行程列在下面「GPU 用最多」
@@ -71,7 +74,9 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
         }
         mono(c, &energy_text(app.energy_w), x_energy_text, ry, theme::TEXT);
         mono(c, &format::bytes(app.memory), x_mem, ry, theme::TEXT_SOFT);
-        mono(c, &format!("{} / {}", format::rate(app.disk_read_bps), format::rate(app.disk_write_bps)), x_disk, ry, theme::TEXT_SOFT);
+        mono(c, &pair_text(app.disk_read_bps, app.disk_write_bps), x_disk, ry, theme::TEXT_SOFT);
+        let net_color = if app.net_in_bps + app.net_out_bps > 0.0 { theme::TEXT_SOFT } else { theme::TEXT_DIM };
+        mono(c, &pair_text(app.net_in_bps, app.net_out_bps), x_net, ry, net_color);
     }
     // 清單空的時候先寫一行提示，系統列往下一列
     let used_rows = if shown.is_empty() { 1 } else { shown.len() };
@@ -105,6 +110,12 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
         by_gpu.iter().take(MEM_ROWS).map(|a| (a.name.clone(), a.gpu_percent, gpu_text(a.gpu_percent))).collect();
     bar_list(c, a.left + col_w + gap, bottom_top, col_w, "GPU 用最多（含系統行程）", &gpu_rows, theme::GPU, "目前沒有 App 在用 GPU");
     sleep_list(c, a.left + (col_w + gap) * 2.0, bottom_top, col_w, &s.sleep_blockers);
+}
+
+/// 【行為】表格裡一對速率的字樣：「12.3 MB / 348 KB」（每秒寫在欄位標題，這裡省掉「/s」好讓兩欄不擠在一起）。
+pub fn pair_text(a_bps: f64, b_bps: f64) -> String {
+    let short = |v: f64| format::rate(v).trim_end_matches("/s").to_string();
+    format!("{} / {}", short(a_bps), short(b_bps))
 }
 
 /// 【行為】擋睡眠多久的字樣：「12 秒」「5 分」「2 小時 05 分」。

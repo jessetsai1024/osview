@@ -2,6 +2,7 @@
 //! 跟上一次算差值，依 App 合併（同一個 .app 底下的 Helper 算在一起）。只讀得到自己的行程；root 與其他使用者的
 //! 行程（WindowServer、kernel_task 等）回 EPERM，它們的 CPU 用量用「整機 CPU − 讀得到的合計」估。
 //! GPU 另外從 IOAccelerator 底下各用戶端的 AppUsage（accumulatedGPUTime，奈秒）算，root 行程也讀得到。
+//! 網路收送由 netproc 在背景用 nettop 量（約每 5 秒一份），這裡只加到自己的 App 上。
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -12,6 +13,7 @@ use core_foundation_sys::base::CFGetTypeID;
 use core_foundation_sys::dictionary::CFDictionaryRef;
 
 use crate::ffi::*;
+use crate::netproc::NetProcReader;
 use crate::sys;
 use osview_model::{AppUsage, AppsSample};
 
@@ -46,8 +48,8 @@ struct Prev {
     write: u64,
 }
 
-/// 【職責】追蹤所有讀得到的行程，每次 sample 算出這段時間各 App 的 CPU、CPU 能耗、記憶體與磁碟讀寫。
-/// 【生命週期】感測器執行緒建一個；第一次 sample 只建基準、回 None。
+/// 【職責】追蹤所有讀得到的行程，每次 sample 算出這段時間各 App 的 CPU、CPU 能耗、記憶體、磁碟讀寫與網路收送。
+/// 【生命週期】感測器執行緒建一個；建立時順便開網路量測的背景執行緒。第一次 sample 只建基準、回 None。
 /// 【執行緒】只在感測器執行緒（或 --dump 的呼叫端）上用，外層有 Mutex。
 pub(crate) struct ProcTracker {
     prev: HashMap<i32, Prev>,
@@ -59,20 +61,23 @@ pub(crate) struct ProcTracker {
     last: Option<Instant>,
     /// mach 時間單位換奈秒的比例（numer / denom）。
     ns_per_tick: f64,
+    /// 各行程網路收送（背景執行緒量）。
+    net: NetProcReader,
 }
 
 impl ProcTracker {
-    /// 建立空的追蹤器。
+    /// 建立空的追蹤器，並開始在背景量各行程的網路收送。
     // mach_timebase_info 在 libc 標成 deprecated（建議 mach2 crate），sys.rs 的 mach 呼叫也是這樣處理
     #[allow(deprecated)]
     pub fn new() -> ProcTracker {
         let mut tb = libc::mach_timebase_info { numer: 0, denom: 0 };
         unsafe { libc::mach_timebase_info(&mut tb) };
         let ns_per_tick = if tb.denom == 0 { 1.0 } else { tb.numer as f64 / tb.denom as f64 };
-        ProcTracker { prev: HashMap::new(), names: HashMap::new(), prev_ticks: Vec::new(), prev_gpu: HashMap::new(), last: None, ns_per_tick }
+        ProcTracker { prev: HashMap::new(), names: HashMap::new(), prev_ticks: Vec::new(), prev_gpu: HashMap::new(), last: None, ns_per_tick, net: NetProcReader::start() }
     }
 
     /// 【行為】讀一次所有行程，回傳跟上一次之間各 App 的用量（App 依 CPU 能耗由高到低，最多 KEEP 個）。
+    ///   網路收送是背景量到的最近一份（約每 5 秒更新），不是這一秒的。
     ///   第一次呼叫（沒有基準）回 None。約 2～3 毫秒（900 多個行程）。
     pub fn sample(&mut self) -> Option<AppsSample> {
         let now = Instant::now();
@@ -107,6 +112,8 @@ impl ProcTracker {
                 memory: 0,
                 disk_read_bps: 0.0,
                 disk_write_bps: 0.0,
+                net_in_bps: 0.0,
+                net_out_bps: 0.0,
             });
             app.processes += 1;
             app.memory += r.v[RI_PHYS_FOOTPRINT];
@@ -150,6 +157,8 @@ impl ProcTracker {
                     memory: 0,
                     disk_read_bps: 0.0,
                     disk_write_bps: 0.0,
+                    net_in_bps: 0.0,
+                    net_out_bps: 0.0,
                 });
                 if !readable && !app.cpu_known {
                     app.processes += 1;
@@ -158,6 +167,15 @@ impl ProcTracker {
             }
         }
         self.prev_gpu = gpu_now.into_iter().map(|(pid, (ns, _))| (pid, ns)).collect();
+        // 網路：只加到這次讀得到 rusage 的行程（表格只列自己的 App）
+        if elapsed.is_some() {
+            for (pid, (rx, tx)) in self.net.rates() {
+                let Some(start) = next.get(&pid).map(|p| p.start) else { continue };
+                let Some(app) = self.names.get(&(pid, start)).and_then(|n| apps.get_mut(n)) else { continue };
+                app.net_in_bps += rx;
+                app.net_out_bps += tx;
+            }
+        }
 
         let prev_ticks = std::mem::replace(&mut self.prev_ticks, ticks);
         self.prev = next;
@@ -184,13 +202,16 @@ impl ProcTracker {
 
         let mut list: Vec<AppUsage> = apps.into_values().collect();
         list.sort_by(|a, b| b.energy_w.total_cmp(&a.energy_w).then(b.cpu_percent.total_cmp(&a.cpu_percent)));
-        // 能耗前段之外，記憶體與 GPU 用最多的也留著（畫面的「記憶體用最多」「GPU 用最多」要用）
+        // 能耗前段之外，記憶體、GPU、網路用最多的也留著（畫面的「記憶體用最多」「GPU 用最多」要用，網路大的 App 不該被擠掉）
         let mut by_mem: Vec<&AppUsage> = list.iter().collect();
         by_mem.sort_by(|a, b| b.memory.cmp(&a.memory));
         let mut extra: Vec<String> = by_mem.iter().take(KEEP / 4).map(|a| a.name.clone()).collect();
         let mut by_gpu: Vec<&AppUsage> = list.iter().filter(|a| a.gpu_percent > 0.0).collect();
         by_gpu.sort_by(|a, b| b.gpu_percent.total_cmp(&a.gpu_percent));
         extra.extend(by_gpu.iter().take(KEEP / 4).map(|a| a.name.clone()));
+        let mut by_net: Vec<&AppUsage> = list.iter().filter(|a| a.net_in_bps + a.net_out_bps > 0.0).collect();
+        by_net.sort_by(|a, b| (b.net_in_bps + b.net_out_bps).total_cmp(&(a.net_in_bps + a.net_out_bps)));
+        extra.extend(by_net.iter().take(KEEP / 4).map(|a| a.name.clone()));
         let mut kept: Vec<AppUsage> = Vec::new();
         for a in list {
             if kept.len() < KEEP / 2 || extra.contains(&a.name) {

@@ -738,6 +738,10 @@ pub struct AppUsage {
     pub disk_read_bps: f64,
     /// 磁碟寫入（位元組/秒）。
     pub disk_write_bps: f64,
+    /// 網路接收（位元組/秒，nettop 量的，約每 5 秒更新；App 剛出現的前 10 秒左右是 0）。
+    pub net_in_bps: f64,
+    /// 網路傳送（位元組/秒，同上）。
+    pub net_out_bps: f64,
 }
 
 /// 各 App 的資源用量（proc_pid_rusage，不需權限，但只讀得到自己的行程）；感測器執行緒每秒讀一次。

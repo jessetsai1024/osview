@@ -9,6 +9,7 @@ mod engine;
 mod ffi;
 mod gpu;
 mod ioreport;
+mod netproc;
 mod nics;
 mod pmp;
 mod ports;

@@ -154,12 +154,12 @@ fn main() {
         sleep_blockers: vec![SleepBlocker { app: "Music".into(), pid: 812, kind: "阻止系統睡眠".into(), reason: "Playing audio".into(), seconds: Some(1520.0) }],
         apps: Some(AppsSample {
             apps: vec![
-                AppUsage { name: "Visual Studio Code".into(), processes: 14, cpu_known: true, cpu_percent: 23.4, gpu_percent: 6.2, energy_w: 0.62, memory: 1_900_000_000, disk_read_bps: 0.0, disk_write_bps: 41_000.0 },
-                AppUsage { name: "Safari".into(), processes: 9, cpu_known: true, cpu_percent: 12.1, gpu_percent: 11.8, energy_w: 0.31, memory: 2_400_000_000, disk_read_bps: 120_000.0, disk_write_bps: 8_000.0 },
-                AppUsage { name: "OSView".into(), processes: 1, cpu_known: true, cpu_percent: 14.0, gpu_percent: 3.1, energy_w: 0.019, memory: 245_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0 },
-                AppUsage { name: "Music".into(), processes: 2, cpu_known: true, cpu_percent: 1.2, gpu_percent: 0.0, energy_w: 0.008, memory: 310_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0 },
-                AppUsage { name: "Finder".into(), processes: 1, cpu_known: true, cpu_percent: 0.3, gpu_percent: 0.0, energy_w: 0.002, memory: 180_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0 },
-                AppUsage { name: "WindowServer".into(), processes: 1, cpu_known: false, cpu_percent: 0.0, gpu_percent: 18.5, energy_w: 0.0, memory: 0, disk_read_bps: 0.0, disk_write_bps: 0.0 },
+                AppUsage { name: "Visual Studio Code".into(), processes: 14, cpu_known: true, cpu_percent: 23.4, gpu_percent: 6.2, energy_w: 0.62, memory: 1_900_000_000, disk_read_bps: 0.0, disk_write_bps: 41_000.0, net_in_bps: 15_600.0, net_out_bps: 2_100.0 },
+                AppUsage { name: "Safari".into(), processes: 9, cpu_known: true, cpu_percent: 12.1, gpu_percent: 11.8, energy_w: 0.31, memory: 2_400_000_000, disk_read_bps: 120_000.0, disk_write_bps: 8_000.0, net_in_bps: 12_900_000.0, net_out_bps: 356_000.0 },
+                AppUsage { name: "OSView".into(), processes: 1, cpu_known: true, cpu_percent: 14.0, gpu_percent: 3.1, energy_w: 0.019, memory: 245_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 0.0, net_out_bps: 0.0 },
+                AppUsage { name: "Music".into(), processes: 2, cpu_known: true, cpu_percent: 1.2, gpu_percent: 0.0, energy_w: 0.008, memory: 310_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 0.0, net_out_bps: 0.0 },
+                AppUsage { name: "Finder".into(), processes: 1, cpu_known: true, cpu_percent: 0.3, gpu_percent: 0.0, energy_w: 0.002, memory: 180_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 0.0, net_out_bps: 0.0 },
+                AppUsage { name: "WindowServer".into(), processes: 1, cpu_known: false, cpu_percent: 0.0, gpu_percent: 18.5, energy_w: 0.0, memory: 0, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 0.0, net_out_bps: 0.0 },
             ],
             readable: 614, total: 939, others_cpu_percent: Some(9.6), energy_total_w: 0.98,
         }),
