@@ -36,12 +36,12 @@ fn main() {
     let len = |s: &Sampler| s.latest().map(|x| (x.samples_per_second, x.history(keys::CPU_TOTAL).map_or(0, |h| h.len())));
     std::thread::sleep(Duration::from_millis(1500));
     println!("2 次/秒：{:?}", len(&s));
-    println!("設 7 回傳 {}、設 30 回傳 {}", s.set_samples_per_second(7), s.set_samples_per_second(30));
+    println!("設 7 回傳 {}、設 30 回傳 {}、設 10 回傳 {}", s.set_samples_per_second(7), s.set_samples_per_second(30), s.set_samples_per_second(10));
     std::thread::sleep(Duration::from_millis(500));
     let snap = s.latest().unwrap();
     let h = snap.history(keys::CPU_TOTAL).unwrap();
     let filled = h.iter().filter(|v| !v.is_nan()).count();
-    println!("30 次/秒：{:?}，已填 {filled} 格（舊歷史依時間換算後保留）", len(&s));
+    println!("10 次/秒：{:?}，已填 {filled} 格（舊歷史依時間換算後保留）", len(&s));
     s.set_samples_per_second(2);
     std::thread::sleep(Duration::from_millis(1200));
     println!("回到 2 次/秒：{:?}，samples_per_second() = {}", len(&s), s.samples_per_second());

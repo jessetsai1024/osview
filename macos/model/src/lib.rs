@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 可選的取樣頻率（每秒次數），由快到慢；設定畫面依這個順序列出。
-pub const ALLOWED_RATES: [u32; 6] = [30, 20, 10, 5, 2, 1];
+/// 2026-12-14 Jesse 拿掉 30、20（Windows 版仍有）；舊設定檔存著 30 或 20 時會改回 DEFAULT_RATE。
+pub const ALLOWED_RATES: [u32; 4] = [10, 5, 2, 1];
 /// 預設取樣頻率（每秒次數），只在沒有設定檔時用。
 pub const DEFAULT_RATE: u32 = 2;
 /// 可選的曲線前進速度（倍數），由快到慢；1 倍時曲線涵蓋 60 秒，n 倍時涵蓋 60 ÷ n 秒。
