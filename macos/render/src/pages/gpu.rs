@@ -42,8 +42,8 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, gpu: &GpuSample, frac: f32) {
     let max_mhz = si.gpu_max_mhz.unwrap_or(1600.0);
     let charts: [(&str, String, &str, f32, f32); 4] = [
         ("整體使用率", format!("{:.0}%", gpu.usage), keys::GPU_USAGE, 100.0, gpu.usage / 100.0),
-        ("繪製（Renderer）", format!("{:.0}%", gpu.renderer), keys::GPU_RENDERER, 100.0, gpu.renderer / 100.0),
-        ("Tiler（切塊處理）", format!("{:.0}%", gpu.tiler), keys::GPU_TILER, 100.0, gpu.tiler / 100.0),
+        ("繪製（Renderer，只算畫圖）", format!("{:.0}%", gpu.renderer), keys::GPU_RENDERER, 100.0, gpu.renderer / 100.0),
+        ("Tiler（切塊，只算畫圖）", format!("{:.0}%", gpu.tiler), keys::GPU_TILER, 100.0, gpu.tiler / 100.0),
         ("時脈", gpu.mhz.map_or_else(dash, |m| format!("{m:.0} MHz")), keys::GPU_FREQ, max_mhz, gpu.mhz.unwrap_or(0.0) / max_mhz),
     ];
     let gap = 14.0;

@@ -426,15 +426,16 @@ impl WifiInfo {
     }
 }
 
-/// GPU 一次取樣的狀態。使用率來自 IOAccelerator 的 PerformanceStatistics（不需權限）；
-/// 時脈來自 IOReport（私有）；溫度由感測器執行緒每秒更新。
+/// GPU 一次取樣的狀態。整體使用率與時脈來自 IOReport（私有）；繪製、Tiler 與記憶體來自 IOAccelerator 的
+/// PerformanceStatistics（不需權限）；溫度由感測器執行緒每秒更新。
 #[derive(Clone, Debug)]
 pub struct GpuSample {
-    /// 整體使用率（%，Device Utilization）。
+    /// 整體使用率（%）：GPU 有在工作的時間比例（IOReport GPUPH，算法同 powermetrics）；讀不到 IOReport 時是 Device Utilization。
+    ///   部分負載時 Device Utilization 會偏高很多（一半負載顯示約 80%），所以不用它當主要數字。
     pub usage: f32,
-    /// 繪製使用率（%，Renderer Utilization）。
+    /// 繪製使用率（%，Renderer Utilization）：只算畫圖的工作，運算工作（例如 AI、Metal compute）幾乎不會反映在這裡。
     pub renderer: f32,
-    /// Tiler 使用率（%，Tiler Utilization）。
+    /// Tiler 使用率（%，Tiler Utilization）：同上，只算畫圖的工作。
     pub tiler: f32,
     /// 使用中記憶體（位元組，In use system memory）。
     pub memory_used: u64,

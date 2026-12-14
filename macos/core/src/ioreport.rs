@@ -94,6 +94,9 @@ pub(crate) struct Reading {
     pub p_cluster_mhz: Option<f32>,
     /// GPU 平均時脈（MHz，只算有開的時間）；沒有 GPUPH 頻道時 None。
     pub gpu_mhz: Option<f32>,
+    /// GPU 有在工作的時間比例（%）：GPUPH 非關閉狀態的停留時間 ÷ 全部狀態的停留時間；這段時間完全沒有停留紀錄時是 0，
+    ///   沒有 GPUPH 頻道時 None。算法跟 powermetrics 的「GPU HW active residency」相同。
+    pub gpu_active_percent: Option<f32>,
     /// GPU 功耗（瓦）；沒有 GPU Energy 頻道時 None。
     pub gpu_watts: Option<f32>,
     /// Neural Engine 每秒中斷次數；沒有 ane 0 頻道時 None。
@@ -292,10 +295,11 @@ impl Reporter {
                         self.plans.clear();
                         return None;
                     }
-                    let (mut w, mut busy) = (0f64, 0f64);
+                    let (mut w, mut busy, mut all) = (0f64, 0f64, 0f64);
                     for (s, f) in plan.freqs.iter().enumerate() {
-                        let Some(f) = f else { continue };
                         let r = unsafe { IOReportStateGetResidency(ch, s as i32) }.max(0) as f64;
+                        all += r;
+                        let Some(f) = f else { continue };
                         w += r * *f as f64;
                         busy += r;
                     }
@@ -321,7 +325,10 @@ impl Reporter {
                             p.0 += w;
                             p.1 += busy;
                         }
-                        Role::Gpu => out.gpu_mhz = Some(mhz),
+                        Role::Gpu => {
+                            out.gpu_mhz = Some(mhz);
+                            out.gpu_active_percent = Some(if all > 0.0 { (busy / all * 100.0) as f32 } else { 0.0 });
+                        }
                         _ => {}
                     }
                 }

@@ -77,4 +77,8 @@ impl GpuReader {
 //   GPU 瓦數（IOReport GPU Energy）很準：閒置 0.04～0.08 對 0.04～0.08 W、一半 4.5～4.9 對 4.5～4.9 W、全速 12.2 對 12.2 W。
 //   使用率不一樣：一半負載時這裡的 Device Utilization 是 82%，powermetrics 的 GPU HW active residency 約 51%；
 //   全速兩邊都約 100%、閒置都在 0～7%。Device Utilization 在部分負載時偏高，原因未驗證。負載程式在 /tmp/osview-scratch/gpuload.swift（暫存）。
+// 2026-12-14 第二次三方對照（閒置／1/4／1/2／全速）：IOReport GPUPH 的非 OFF 時間比例跟 powermetrics 幾乎一樣
+//   （1/4：24～28 對 26～30%；1/2：46～66 對 45～66%；全速都 100%），Device Utilization 卻是 76～86% 不管 1/4 還是 1/2。
+//   所以整體使用率改用 GPUPH（engine.rs、ioreport.rs）。Renderer／Tiler 對 Metal compute 負載幾乎不動（全速時 3～87% 亂跳），
+//   它們只算畫圖工作，畫面上已標「只算畫圖」。這裡的 device 只剩讀不到 IOReport 時的備用。
 // #endregion

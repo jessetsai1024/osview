@@ -418,7 +418,8 @@ impl Engine {
     fn sample_gpu(&mut self, io: Option<&Reading>, sensors: Option<&SensorReadings>) -> Option<GpuSample> {
         let st = self.gpu.as_ref()?.read()?;
         let g = GpuSample {
-            usage: st.device,
+            // 整體使用率優先用 IOReport 的「有在工作的時間比例」（跟 powermetrics 一致）；讀不到 IOReport 時才退回 Device Utilization
+            usage: io.and_then(|r| r.gpu_active_percent).unwrap_or(st.device),
             renderer: st.renderer,
             tiler: st.tiler,
             memory_used: st.in_use,
