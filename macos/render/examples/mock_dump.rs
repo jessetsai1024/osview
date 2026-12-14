@@ -160,6 +160,7 @@ fn main() {
                 AppUsage { name: "Music".into(), processes: 2, cpu_known: true, cpu_percent: 1.2, gpu_percent: 0.0, energy_w: 0.008, memory: 310_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 0.0, net_out_bps: 0.0 },
                 AppUsage { name: "Finder".into(), processes: 1, cpu_known: true, cpu_percent: 0.3, gpu_percent: 0.0, energy_w: 0.002, memory: 180_000_000, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 0.0, net_out_bps: 0.0 },
                 AppUsage { name: "WindowServer".into(), processes: 1, cpu_known: false, cpu_percent: 0.0, gpu_percent: 18.5, energy_w: 0.0, memory: 0, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 0.0, net_out_bps: 0.0 },
+                AppUsage { name: "mDNSResponder".into(), processes: 1, cpu_known: false, cpu_percent: 0.0, gpu_percent: 0.0, energy_w: 0.0, memory: 0, disk_read_bps: 0.0, disk_write_bps: 0.0, net_in_bps: 31_000.0, net_out_bps: 12_000.0 },
             ],
             readable: 614, total: 939, others_cpu_percent: Some(9.6), energy_total_w: 0.98,
         }),

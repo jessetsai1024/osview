@@ -2,7 +2,7 @@
 //! 跟上一次算差值，依 App 合併（同一個 .app 底下的 Helper 算在一起）。只讀得到自己的行程；root 與其他使用者的
 //! 行程（WindowServer、kernel_task 等）回 EPERM，它們的 CPU 用量用「整機 CPU − 讀得到的合計」估。
 //! GPU 另外從 IOAccelerator 底下各用戶端的 AppUsage（accumulatedGPUTime，奈秒）算，root 行程也讀得到。
-//! 網路收送由 netproc 在背景用 nettop 量（約每 5 秒一份），這裡只加到自己的 App 上。
+//! 網路收送由 netproc 在背景用 nettop 量（約每 5 秒一份）；root 行程也量得到，跟 GPU 一樣另開 cpu_known = false 的一筆。
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -167,11 +167,39 @@ impl ProcTracker {
             }
         }
         self.prev_gpu = gpu_now.into_iter().map(|(pid, (ns, _))| (pid, ns)).collect();
-        // 網路：只加到這次讀得到 rusage 的行程（表格只列自己的 App）
+        // 網路：自己的行程加到它的 App；讀不到 rusage 的系統行程跟 GPU 一樣另開一筆（cpu_known = false），
+        //   表格不列，畫面下方的「網路用最多（含系統行程）」會用到
+        let mut net_pids: Vec<i32> = Vec::new();
         if elapsed.is_some() {
-            for (pid, (rx, tx)) in self.net.rates() {
-                let Some(start) = next.get(&pid).map(|p| p.start) else { continue };
-                let Some(app) = self.names.get(&(pid, start)).and_then(|n| apps.get_mut(n)) else { continue };
+            let (rates, net_names) = self.net.rates();
+            net_pids = rates.keys().copied().collect();
+            for (pid, (rx, tx)) in rates {
+                let start = next.get(&pid).map_or(0, |p| p.start);
+                let name = self
+                    .names
+                    .entry((pid, start))
+                    .or_insert_with(|| {
+                        let n = app_name(pid);
+                        if n.starts_with("pid ") { net_names.get(&pid).cloned().unwrap_or(n) } else { n }
+                    })
+                    .clone();
+                let readable = next.contains_key(&pid);
+                let app = apps.entry(name.clone()).or_insert_with(|| AppUsage {
+                    name,
+                    processes: 0,
+                    cpu_known: false,
+                    cpu_percent: 0.0,
+                    gpu_percent: 0.0,
+                    energy_w: 0.0,
+                    memory: 0,
+                    disk_read_bps: 0.0,
+                    disk_write_bps: 0.0,
+                    net_in_bps: 0.0,
+                    net_out_bps: 0.0,
+                });
+                if !readable && !app.cpu_known {
+                    app.processes += 1;
+                }
                 app.net_in_bps += rx;
                 app.net_out_bps += tx;
             }
@@ -180,9 +208,11 @@ impl ProcTracker {
         let prev_ticks = std::mem::replace(&mut self.prev_ticks, ticks);
         self.prev = next;
         self.last = Some(now);
-        // 結束的行程不再查名稱（讀不到 rusage、只有 GPU 的行程用啟動時刻 0 當鍵）
+        // 結束的行程不再查名稱（讀不到 rusage、只有 GPU 或網路的行程用啟動時刻 0 當鍵）
         let gpu = &self.prev_gpu;
-        self.names.retain(|(pid, start), _| self.prev.get(pid).is_some_and(|p| p.start == *start) || (*start == 0 && gpu.contains_key(pid)));
+        self.names.retain(|(pid, start), _| {
+            self.prev.get(pid).is_some_and(|p| p.start == *start) || (*start == 0 && (gpu.contains_key(pid) || net_pids.contains(pid)))
+        });
         let secs = elapsed?;
 
         // 整機忙碌的核心秒數（tick 是 1/100 秒）減掉讀得到的合計，就是讀不到的行程用掉的

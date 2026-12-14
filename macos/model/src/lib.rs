@@ -724,7 +724,7 @@ pub struct AppUsage {
     pub name: String,
     /// 行程數。
     pub processes: u32,
-    /// CPU 的數字（CPU、CPU 能耗、記憶體、磁碟）讀不讀得到；root 與其他使用者的行程只有 GPU，這時是 false。
+    /// CPU 的數字（CPU、CPU 能耗、記憶體、磁碟）讀不讀得到；root 與其他使用者的行程只有 GPU 與網路，這時是 false。
     pub cpu_known: bool,
     /// CPU 使用率（%，100 = 一顆核心，同活動監視器）。
     pub cpu_percent: f32,

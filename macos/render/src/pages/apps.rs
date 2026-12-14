@@ -1,5 +1,5 @@
 //! App 排行頁：依 CPU 能耗排序的 App 表（行程數、CPU、GPU、CPU 能耗、記憶體、磁碟讀寫、網路收送），讀不到的系統行程合計一列，
-//! 下方是「記憶體用最多」「GPU 用最多」（GPU 連 root 行程都讀得到）與說明表。資料來自 proc_pid_rusage，每秒更新
+//! 下方是「網路用最多」「GPU 用最多」（這兩樣連 root 行程都讀得到）與「阻止睡眠」。資料來自 proc_pid_rusage，每秒更新
 //! （網路來自 nettop，約每 5 秒）；只讀得到自己的行程。
 
 use osview_model::{AppUsage, AppsSample, SleepBlocker, Snapshot};
@@ -24,7 +24,7 @@ pub fn energy_text(w: f32) -> String {
 pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
     let y = pagekit::header(c, a, "App 排行", &format!("你的行程 {}／{} 個　·　每秒更新（網路約每 5 秒）", apps.readable, apps.total));
 
-    // 底部三欄（記憶體、GPU、阻止睡眠）各列 MEM_ROWS 個，上面一行說明
+    // 底部三欄（網路、GPU、阻止睡眠）各列 MEM_ROWS 個，上面一行說明
     let bottom_h = MEM_ROWS as f32 * 24.0 + 24.0;
     let note_h = 26.0;
     let table_bottom = a.bottom - bottom_h - 24.0 - note_h;
@@ -95,15 +95,17 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
     );
     gfx::text(c, &ellipsize(&note, 11.0, Face::Ui, a.width()), a.left, a.bottom - bottom_h - note_h - 4.0, 11.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
 
-    // 底部三欄：記憶體用最多、GPU 用最多、阻止睡眠
+    // 底部三欄：網路用最多、GPU 用最多、阻止睡眠（記憶體表格裡已經有，所以底部換成表格看不到的系統行程網路）
     let bottom_top = a.bottom - bottom_h;
     let gap = 28.0;
     let col_w = (a.width() - gap * 2.0) / 3.0;
-    let mut by_mem: Vec<&AppUsage> = apps.apps.iter().filter(|a| a.cpu_known).collect();
-    by_mem.sort_by(|x, y| y.memory.cmp(&x.memory));
-    let mem_rows: Vec<(String, f32, String)> =
-        by_mem.iter().take(MEM_ROWS).map(|a| (a.name.clone(), a.memory as f32, format::bytes(a.memory))).collect();
-    bar_list(c, a.left, bottom_top, col_w, "記憶體用最多", &mem_rows, theme::MEMORY, "");
+    let total = |a: &AppUsage| a.net_in_bps + a.net_out_bps;
+    // 每秒不到 1 KB 的不列：字樣會是「0 KB / 0 KB」，排在清單上反而奇怪
+    let mut by_net: Vec<&AppUsage> = apps.apps.iter().filter(|a| total(a) >= 1024.0).collect();
+    by_net.sort_by(|x, y| total(y).total_cmp(&total(x)));
+    let net_rows: Vec<(String, f32, String)> =
+        by_net.iter().take(MEM_ROWS).map(|a| (a.name.clone(), total(a) as f32, pair_text(a.net_in_bps, a.net_out_bps))).collect();
+    bar_list(c, a.left, bottom_top, col_w, "網路用最多（含系統行程，收／送）", &net_rows, theme::NETWORK, "目前沒有 App 在用網路");
     let mut by_gpu: Vec<&AppUsage> = apps.apps.iter().filter(|a| a.gpu_percent >= 0.05).collect();
     by_gpu.sort_by(|x, y| y.gpu_percent.total_cmp(&x.gpu_percent));
     let gpu_rows: Vec<(String, f32, String)> =
@@ -161,11 +163,13 @@ fn bar_list(c: &skia_safe::Canvas, left: f32, top: f32, width: f32, title: &str,
     let max = rows.iter().map(|r| r.1).fold(0.0f32, f32::max).max(f32::MIN_POSITIVE);
     let label_w = width * 0.42;
     let right = left + width;
+    // 數值欄寬度跟著最長的字（網路那欄是「12.3 MB / 348 KB」），至少 64
+    let value_w = rows.iter().map(|r| gfx::measure(&r.2, 12.0, gfx::face_for(&r.2, false))).fold(0.0f32, f32::max).max(56.0) + 8.0;
     for (i, (name, v, text)) in rows.iter().enumerate() {
         let ry = top + 24.0 + i as f32 * 24.0;
         let face = gfx::face_for(name, false);
         gfx::text(c, &ellipsize(name, 12.0, face, label_w - 8.0), left, ry, 12.0, theme::TEXT_SOFT, face, TextAlign::Left);
-        let track = Rect::new(left + label_w, ry + 4.0, right - 64.0, ry + 12.0);
+        let track = Rect::new(left + label_w, ry + 4.0, (right - value_w).max(left + label_w + 12.0), ry + 12.0);
         gfx::fill_round(c, track, 4.0, with_alpha(theme::WHITE, 0.05));
         let k = (v / max).clamp(0.0, 1.0);
         gfx::fill_round(c, Rect::new(track.left, track.top, track.left + (track.width() * k).max(4.0), track.bottom), 4.0, color);
