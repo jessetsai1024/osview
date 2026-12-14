@@ -1,7 +1,8 @@
 //! 磁碟頁：某一顆實體磁碟的使用中時間曲線、讀寫速率曲線（讀實線、寫虛線）、統計數字與規格表。
 //! 從 Windows Rust 版的 DiskPage 移植；規格表換成 Mac 讀得到的容量、已使用、可用與 SSD 溫度。
+//! 這顆磁碟是 Time Machine 的目的地時，規格表多一行備份狀態（備份中幾成，或上次備份時間）。
 
-use osview_model::{keys, DiskSample, Snapshot};
+use osview_model::{keys, DiskSample, Snapshot, TimeMachineInfo};
 use skia_safe::{Canvas, Rect};
 
 use crate::format;
@@ -12,6 +13,64 @@ use crate::theme::{self, with_alpha, Face};
 /// 【行為】磁碟種類的白話：內建 SSD 寫「SSD（內建）」，外接寫「外接磁碟」。
 pub fn kind_text(d: &DiskSample) -> String {
     if d.internal { "SSD（內建）".to_string() } else { "外接磁碟".to_string() }
+}
+
+/// 【行為】Time Machine 一行：備份中寫「備份中 42%（複製中，已複製 460 MB）」（還算不出百分比時只寫階段），
+///   沒在備份寫「上次 18:25（3 小時前）」，從沒備份過寫「還沒備份過」。
+pub fn tm_text(tm: &TimeMachineInfo) -> String {
+    if tm.running {
+        let phase = tm.phase.as_deref().map(phase_name).unwrap_or("進行中");
+        let copied = tm.copied_bytes.filter(|b| *b > 0).map_or(String::new(), |b| format!("，已複製 {}", format::bytes(b)));
+        return match tm.percent {
+            Some(p) => format!("備份中 {p:.0}%（{phase}{copied}）"),
+            None => format!("備份中（{phase}{copied}）"),
+        };
+    }
+    match tm.last_backup {
+        Some(t) => format!("上次 {}（{}）", clock_text(t), ago_text(t)),
+        None => "還沒備份過".to_string(),
+    }
+}
+
+/// backupd 的階段名稱換成白話；不認得的照原樣。
+fn phase_name(p: &str) -> &str {
+    match p {
+        "Starting" | "Preparing" | "PreparingSourceVolumes" | "MountingBackupVol" => "準備中",
+        "FindingChanges" | "Scanning" => "找出變更",
+        "Copying" => "複製中",
+        "ThinningPreBackup" | "ThinningPostBackup" | "DeletingOldBackups" => "清理舊備份",
+        "Finishing" | "HealthCheckFsck" => "收尾中",
+        other => other,
+    }
+}
+
+/// 時間的本地「HH:MM」；不是今天時前面加「M/D」。
+fn clock_text(t: std::time::SystemTime) -> String {
+    let local = |t: std::time::SystemTime| {
+        let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe { libc::localtime_r(&secs, &mut tm) };
+        tm
+    };
+    let (then, now) = (local(t), local(std::time::SystemTime::now()));
+    let hm = format!("{:02}:{:02}", then.tm_hour, then.tm_min);
+    if (then.tm_year, then.tm_yday) == (now.tm_year, now.tm_yday) { hm } else { format!("{}/{} {hm}", then.tm_mon + 1, then.tm_mday) }
+}
+
+/// 「剛剛」「12 分鐘前」「3 小時前」「2 天前」。
+fn ago_text(t: std::time::SystemTime) -> String {
+    let s = std::time::SystemTime::now().duration_since(t).map_or(0, |d| d.as_secs());
+    match s {
+        0..60 => "剛剛".to_string(),
+        60..3600 => format!("{} 分鐘前", s / 60),
+        3600..86400 => format!("{} 小時前", s / 3600),
+        _ => format!("{} 天前", s / 86400),
+    }
+}
+
+/// 「約 9 分鐘」；不到 1 分鐘寫「不到 1 分鐘」。
+fn minutes_text(secs: f64) -> String {
+    if secs < 60.0 { "不到 1 分鐘".to_string() } else { format!("約 {:.0} 分鐘", secs / 60.0) }
 }
 
 /// 【行為】畫 disk 這顆磁碟的整頁；frac 給曲線平滑捲動用。
@@ -28,6 +87,12 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, disk: &DiskSample, frac: f32) {
     ];
     if disk.internal {
         spec.push(("SSD 溫度".to_string(), format::temp1(disk.temp)));
+    }
+    if let Some(tm) = s.time_machine.as_ref().filter(|t| t.disk_index == Some(disk.index)) {
+        spec.push(("Time Machine".to_string(), tm_text(tm)));
+        if let Some(r) = tm.remaining_secs {
+            spec.push(("備份預估剩下".to_string(), minutes_text(r)));
+        }
     }
     if let Some(h) = &disk.smart {
         spec.push(("累計讀取".to_string(), format::capacity(h.bytes_read)));

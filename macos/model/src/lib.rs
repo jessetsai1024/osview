@@ -152,6 +152,10 @@ pub struct Snapshot {
     pub sleep_blockers: Vec<SleepBlocker>,
     /// 麥克風、播放聲音與相機的使用狀況；感測器還沒讀過時是 None。每秒更新一次。
     pub av: Option<AvUsage>,
+    /// 多久沒有人碰鍵盤、滑鼠或觸控板（秒）；讀不到時 None。每秒更新一次。
+    pub idle_seconds: Option<f64>,
+    /// Time Machine 狀態；沒設定 Time Machine 或讀不到時 None。備份狀態約每 5 秒更新，上次備份時間約每分鐘。
+    pub time_machine: Option<TimeMachineInfo>,
     /// 實體連接埠（USB-C、MagSafe 等），依種類與編號排序；讀不到時是空的。每秒更新一次。
     pub ports: Vec<PortInfo>,
     /// 已連線的藍牙裝置與電量；還沒讀過或讀不到時 None，沒有已連線裝置時是空的。約每 15 秒更新一次。
@@ -391,6 +395,30 @@ pub struct NicSample {
     pub mac: String,
     /// Wi-Fi 連線狀態（只有 Wi-Fi 介面、而且連著網路時有；感測器執行緒每秒更新）。
     pub wifi: Option<WifiInfo>,
+    /// 錯誤封包的累計數（介面啟用以來）。
+    pub errors: NicErrors,
+    /// 最近 60 秒內錯誤計數有沒有變多（畫面用警告色提示）。
+    pub errors_recent: bool,
+}
+
+/// 一張網卡的錯誤封包累計數（if_data64，介面啟用以來）。一直增加通常代表網路線、接頭或 Wi-Fi 訊號有問題。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NicErrors {
+    /// 收到但內容壞掉的封包數。
+    pub in_errors: u64,
+    /// 送不出去的封包數。
+    pub out_errors: u64,
+    /// 收進來就被丟掉的封包數（介面佇列滿了）。
+    pub in_drops: u64,
+    /// 碰撞次數（全雙工的現代網路通常永遠是 0）。
+    pub collisions: u64,
+}
+
+impl NicErrors {
+    /// 四種錯誤加起來。
+    pub fn total(&self) -> u64 {
+        self.in_errors + self.out_errors + self.in_drops + self.collisions
+    }
 }
 
 /// Wi-Fi 連線狀態（CoreWLAN）。網路名稱要定位權限，讀不到，所以沒有這個欄位。
@@ -649,6 +677,27 @@ pub struct BluetoothBattery {
     pub part: String,
     /// 電量（%）。
     pub percent: f32,
+}
+
+/// Time Machine 狀態（tmutil，不需權限）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeMachineInfo {
+    /// 是否正在備份。
+    pub running: bool,
+    /// 備份階段（backupd 的英文名稱，例如「Copying」）；沒在備份時 None。
+    pub phase: Option<String>,
+    /// 完成百分比（0～100）；沒在備份或還算不出來時 None。
+    pub percent: Option<f32>,
+    /// 預估還要多久（秒）；算不出來時 None（備份很短時常常沒有）。
+    pub remaining_secs: Option<f64>,
+    /// 這次備份已經複製了多少（位元組）；不在複製階段時 None。比 percent 可靠：percent 是邊複製邊估的，可能停在 50% 就結束。
+    pub copied_bytes: Option<u64>,
+    /// 最近一次備份完成的時間；從沒備份過或讀不到時 None。
+    pub last_backup: Option<std::time::SystemTime>,
+    /// 目的地的掛載點，例如「/Volumes/TimeMachine」；沒掛上時 None。
+    pub destination: Option<String>,
+    /// 目的地所在的實體磁碟編號（同 DiskSample.index）；網路目的地或沒掛上時 None。
+    pub disk_index: Option<u32>,
 }
 
 /// 麥克風、播放聲音與相機的使用狀況（CoreAudio 行程物件與 CoreMediaIO，不需權限）。

@@ -111,7 +111,7 @@ pub fn draw(c: &skia_safe::Canvas, a: Rect, s: &Snapshot, apps: &AppsSample) {
     let gpu_rows: Vec<(String, f32, String)> =
         by_gpu.iter().take(MEM_ROWS).map(|a| (a.name.clone(), a.gpu_percent, gpu_text(a.gpu_percent))).collect();
     bar_list(c, a.left + col_w + gap, bottom_top, col_w, "GPU 用最多（含系統行程）", &gpu_rows, theme::GPU, "目前沒有 App 在用 GPU");
-    sleep_list(c, a.left + (col_w + gap) * 2.0, bottom_top, col_w, &s.sleep_blockers);
+    sleep_list(c, a.left + (col_w + gap) * 2.0, bottom_top, col_w, &s.sleep_blockers, s.idle_seconds);
 }
 
 /// 【行為】表格裡一對速率的字樣：「12.3 MB / 348 KB」（每秒寫在欄位標題，這裡省掉「/s」好讓兩欄不擠在一起）。
@@ -126,9 +126,15 @@ pub fn duration_text(secs: f64) -> String {
     if s < 60 { format!("{s} 秒") } else if s < 3600 { format!("{} 分", s / 60) } else { format!("{} 小時 {:02} 分", s / 3600, s % 3600 / 60) }
 }
 
-/// 畫「阻止睡眠」一欄：每個斷言一列 App 名稱與擋了多久，下面一行擋的種類與原因；沒有時寫「沒有 App 在阻止睡眠」。
-fn sleep_list(c: &skia_safe::Canvas, left: f32, top: f32, width: f32, list: &[SleepBlocker]) {
+/// 畫「阻止睡眠」一欄：標題右邊是閒置多久（未滿 1 分鐘寫「有人在用」），每個斷言一列 App 名稱與擋了多久，
+/// 下面一行擋的種類與原因；沒有時寫「沒有 App 在阻止睡眠」。
+fn sleep_list(c: &skia_safe::Canvas, left: f32, top: f32, width: f32, list: &[SleepBlocker], idle: Option<f64>) {
     gfx::label(c, "阻止睡眠", left, top, 12.0, theme::TEXT_DIM);
+    // 標題右邊寫多久沒人碰電腦，一起看就知道電腦為什麼沒睡
+    if let Some(secs) = idle {
+        let t = if secs < 60.0 { "有人在用".to_string() } else { format!("已閒置 {}", duration_text(secs)) };
+        gfx::text(c, &t, left + width, top, 12.0, theme::TEXT_SOFT, Face::Ui, TextAlign::Right);
+    }
     if list.is_empty() {
         gfx::text(c, "沒有 App 在阻止睡眠", left, top + 24.0, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
         return;

@@ -22,6 +22,7 @@ mod smart;
 mod smc;
 mod static_info;
 mod sys;
+mod timemachine;
 mod wifi;
 
 pub use osview_model::*;

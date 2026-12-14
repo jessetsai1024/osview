@@ -240,6 +240,29 @@ fn mounted_usage() -> HashMap<u64, (u64, u64)> {
     out
 }
 
+/// 【行為】某個路徑（例如 Time Machine 的掛載點）所在的實體磁碟編號（BSD Unit，例如外接碟是 6）：
+///   statfs 找到掛載來源，沿 IORegistry 往上走到實體磁碟的 driver，再讀它底下 IOMedia 的 BSD Unit。
+///   路徑不存在、不是本機磁碟（網路磁碟）時 None。
+pub(crate) fn physical_disk_of(path: &str) -> Option<u32> {
+    let c = std::ffi::CString::new(path).ok()?;
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut fs) } != 0 {
+        return None;
+    }
+    let dev = unsafe { CStr::from_ptr(fs.f_mntfromname.as_ptr()) }.to_string_lossy().into_owned();
+    let mut cur = media_for_bsd_name(dev.strip_prefix("/dev/")?)?;
+    for _ in 0..64 {
+        if cur.conforms_to(c"IOBlockStorageDriver") {
+            let media = cur.children(c"IOService").into_iter().find(|m| m.conforms_to(c"IOMedia"))?;
+            let mut unit = None;
+            media.with_properties(|p| unit = cf_i64(dict_get(p, "BSD Unit")).map(|u| u as u32));
+            return unit;
+        }
+        cur = cur.parent()?;
+    }
+    None
+}
+
 /// getfsstat 列出的所有掛載點（不等待網路磁碟回應）。
 fn mounts() -> Vec<libc::statfs> {
     let n = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };

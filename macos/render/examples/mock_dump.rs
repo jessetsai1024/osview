@@ -125,6 +125,7 @@ fn main() {
         nics: vec![NicSample {
             key: "en0".into(), name: "乙太網路".into(), kind: NicKind::Ethernet, send_bps: 44_500.0, recv_bps: 48_000.0,
             ipv4: Some("192.168.1.23".into()), ipv6: Some("2001:db8::1c2".into()), link_speed: 1_000_000_000, mac: "a1:b2:c3:d4:e5:f6".into(), wifi: None,
+            errors: NicErrors { in_errors: 3, out_errors: 0, in_drops: 0, collisions: 0 }, errors_recent: true,
         }],
         gpu: Some(GpuSample {
             usage: 27.0, renderer: 27.0, tiler: 3.0, memory_used: 805_076_992, memory_alloc: 4_239_343_616, mhz: Some(763.0),
@@ -151,6 +152,9 @@ fn main() {
                 PortPower { index: 2, watts: 1.87, volts: 5.0, amps: 0.364, limit_w: Some(15.0), devices: vec!["iPhone".into()] },
             ],
         }),
+        idle_seconds: Some(754.0),
+        time_machine: Some(TimeMachineInfo { running: true, phase: Some("Copying".into()), percent: Some(42.0), remaining_secs: Some(540.0), copied_bytes: Some(460_000_000),
+            last_backup: Some(std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600)), destination: Some("/Volumes/TimeMachine".into()), disk_index: Some(0) }),
         av: Some(AvUsage { mic_apps: vec!["FaceTime".into()], playing_apps: vec!["FaceTime".into(), "Music".into()], cameras: vec![("FaceTime HD 相機".into(), true)] }),
         sleep_blockers: vec![SleepBlocker { app: "Music".into(), pid: 812, kind: "阻止系統睡眠".into(), reason: "Playing audio".into(), seconds: Some(1520.0) }],
         apps: Some(AppsSample {

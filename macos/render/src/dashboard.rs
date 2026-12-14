@@ -325,7 +325,12 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
     for d in &s.disks {
         let sub = if d.model.is_empty() { pages::disk::kind_text(d) } else { d.model.clone() };
         list.push(SideItem { alert: None, page: PageRef::new(PageKind::Disk, d.index.to_string()), name: format!("磁碟 {}", d.index), sub,
-            value: format!("讀 {}　寫 {}", format::rate(d.read_bps), format::rate(d.write_bps)),
+            // 這顆是 Time Machine 目的地而且正在備份時，第三行改成備份進度
+            value: match s.time_machine.as_ref().filter(|t| t.running && t.disk_index == Some(d.index)) {
+                // 側欄很窄，只放百分比（tm_text 的階段名稱太長會把數字擠掉）
+                Some(t) => t.percent.map_or("Time Machine 備份中".to_string(), |p| format!("Time Machine {p:.0}%")),
+                None => format!("讀 {}　寫 {}", format::rate(d.read_bps), format::rate(d.write_bps)),
+            },
             color: theme::DISK, history: hist(s, &keys::disk_active(d.index)), max: 100.0 });
     }
     for n in &s.nics {

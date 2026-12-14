@@ -299,6 +299,8 @@ impl Engine {
             apps,
             sleep_blockers: sensors.map(|s| s.sleep_blockers.clone()).unwrap_or_default(),
             av: sensors.map(|s| s.av.clone()),
+            idle_seconds: sensors.and_then(|s| s.idle_secs),
+            time_machine: sensors.and_then(|s| s.time_machine.clone()),
             ports,
             bluetooth: sensors.and_then(|s| s.bluetooth.clone()),
             media,

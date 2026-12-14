@@ -11,10 +11,12 @@ use core_foundation_sys::array::CFArrayRef;
 use core_foundation_sys::base::CFTypeRef;
 
 use crate::ffi::*;
-use osview_model::{NicKind, NicSample};
+use osview_model::{NicErrors, NicKind, NicSample};
 
 /// 介面清單多久重新整理一次。
 const REFRESH: Duration = Duration::from_secs(10);
+/// 錯誤計數在這段時間內變多過，就算「最近有錯誤」。
+const ERRORS_RECENT: Duration = Duration::from_secs(60);
 
 /// 一張網卡的累計值（來自 if_data64）。
 #[derive(Clone, Copy, Default)]
@@ -22,6 +24,8 @@ struct Counters {
     ibytes: u64,
     obytes: u64,
     baudrate: u64,
+    /// 收到的壞封包、送不出去的封包、收進來就被丟掉的封包、碰撞次數（介面啟用以來的累計）。
+    errors: NicErrors,
 }
 
 struct Nic {
@@ -34,6 +38,8 @@ struct Nic {
     mac: String,
     prev: Option<(Counters, Instant)>,
     last: (f64, f64),
+    /// 錯誤計數最近一次變多的時刻。
+    errors_grew_at: Option<Instant>,
 }
 
 /// 【職責】追蹤「實體、已連線、有 IP」的網路介面與各自上一次的累計值，產生每次取樣的 NicSample。
@@ -52,6 +58,7 @@ impl NicTracker {
     }
 
     /// 【行為】讀所有介面的 64 位元累計值，跟上一次相減，回傳依 BSD 名稱排序的 NicSample。
+    ///   錯誤封包給累計數，並標出最近 ERRORS_RECENT 內有沒有變多。
     ///   介面第一次出現時速率給 0；連線速度取 ifi_baudrate（位元/秒，不明時 0）。
     pub fn sample(&mut self) -> Vec<NicSample> {
         if self.refreshed.is_none_or(|t| t.elapsed() >= REFRESH) {
@@ -62,6 +69,11 @@ impl NicTracker {
         let mut out = Vec::with_capacity(self.nics.len());
         for n in &mut self.nics {
             let cur = counters.get(&n.index).copied();
+            if let (Some(c), Some((p, _))) = (cur, n.prev)
+                && c.errors.total() > p.errors.total()
+            {
+                n.errors_grew_at = Some(now);
+            }
             let (send, recv) = match (cur, n.prev) {
                 (Some(c), Some((p, t0))) => {
                     let secs = now.duration_since(t0).as_secs_f64();
@@ -86,6 +98,8 @@ impl NicTracker {
                 ipv6: n.ipv6.clone(),
                 link_speed: cur.map_or(0, |c| c.baudrate),
                 mac: n.mac.clone(),
+                errors: cur.map(|c| c.errors).unwrap_or_default(),
+                errors_recent: n.errors_grew_at.is_some_and(|t| now.duration_since(t) < ERRORS_RECENT),
             });
         }
         out
@@ -126,6 +140,7 @@ impl NicTracker {
                 ipv6: a.ipv6_global.or(a.ipv6_link),
                 mac,
                 prev: prev.as_ref().and_then(|p| p.prev),
+                errors_grew_at: prev.as_ref().and_then(|p| p.errors_grew_at),
                 last: prev.map_or((0.0, 0.0), |p| p.last),
             });
         }
@@ -270,7 +285,8 @@ fn read_counters(buf: &mut Vec<u8>) -> HashMap<u32, Counters> {
         if ty == libc::RTM_IFINFO2 && off + hdr <= len {
             let m: libc::if_msghdr2 = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off) as *const libc::if_msghdr2) };
             let d = m.ifm_data;
-            out.insert(m.ifm_index as u32, Counters { ibytes: d.ifi_ibytes, obytes: d.ifi_obytes, baudrate: d.ifi_baudrate });
+            let errors = NicErrors { in_errors: d.ifi_ierrors, out_errors: d.ifi_oerrors, in_drops: d.ifi_iqdrops, collisions: d.ifi_collisions };
+            out.insert(m.ifm_index as u32, Counters { ibytes: d.ifi_ibytes, obytes: d.ifi_obytes, baudrate: d.ifi_baudrate, errors });
         }
         off += msglen;
     }

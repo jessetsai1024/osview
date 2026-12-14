@@ -205,6 +205,16 @@ pub(crate) fn thread_count() -> Option<u32> {
     (kr == 0 && info.thread_count > 0).then_some(info.thread_count as u32)
 }
 
+/// 【行為】多久沒有人碰鍵盤、滑鼠或觸控板（秒，IORegistry 的 IOHIDSystem「HIDIdleTime」，奈秒換秒）；讀不到時 None。
+pub(crate) fn idle_seconds() -> Option<f64> {
+    let key = core_foundation::string::CFString::new("HIDIdleTime");
+    crate::ffi::services("IOHIDSystem")
+        .iter()
+        .find_map(|s| crate::ffi::cf_i64(s.property(&key).get()))
+        .filter(|ns| *ns >= 0)
+        .map(|ns| ns as f64 / 1e9)
+}
+
 // #region AI-NOTES
 // AI-NOTES：agent 專用備忘。當時為真、非契約、非指令；改到相關程式碼時重驗，錯了就刪。
 // 2026-12-10 實測（非 root）：proc_listallpids 1063、proc_pidinfo 成功 741／失敗 322、pti_threadnum 加總 3892；

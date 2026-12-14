@@ -26,6 +26,7 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, nic: &NicSample, frac: f32) {
         ("MAC 位址".to_string(), if nic.mac.is_empty() { "—".to_string() } else { nic.mac.clone() }),
         ("IPv4 位址".to_string(), nic.ipv4.clone().unwrap_or_else(|| "—".to_string())),
         ("IPv6 位址".to_string(), nic.ipv6.clone().unwrap_or_else(|| "—".to_string())),
+        ("錯誤封包".to_string(), errors_text(nic)),
     ];
     if let Some(w) = &nic.wifi {
         let noise = match (w.noise_dbm, w.snr_db()) {
@@ -97,6 +98,13 @@ pub fn display_name(name: &str) -> String {
         "Thunderbolt Bridge" => "Thunderbolt 橋接器".to_string(),
         other => other.to_string(),
     }
+}
+
+/// 【行為】錯誤封包一行：「收 0・送 0・丟棄 0・碰撞 0」（介面啟用以來的累計）；最近 60 秒有變多時後面加「（剛增加）」。
+pub fn errors_text(nic: &NicSample) -> String {
+    let e = &nic.errors;
+    let base = format!("收 {}・送 {}・丟棄 {}・碰撞 {}", e.in_errors, e.out_errors, e.in_drops, e.collisions);
+    if nic.errors_recent { format!("{base}（剛增加）") } else { base }
 }
 
 /// 【行為】網卡種類的顯示名稱：乙太網路、Wi-Fi、iPhone 熱點（名稱是 iPad 開頭時 iPad 熱點），其他種類顯示「網路」。

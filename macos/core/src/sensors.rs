@@ -18,8 +18,9 @@ use crate::ports;
 use crate::procs::ProcTracker;
 use crate::smc::{Key, Smc};
 use crate::sys;
+use crate::timemachine::TimeMachineTracker;
 use osview_model::{
-    AppsSample, AvUsage, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, DisplayInfo, MediaSample, PortInfo, SmartInfo, TempPair,
+    AppsSample, AvUsage, TimeMachineInfo, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, DisplayInfo, MediaSample, PortInfo, SmartInfo, TempPair,
     SleepBlocker, ThermalState, WifiInfo,
 };
 
@@ -80,6 +81,10 @@ pub(crate) struct SensorReadings {
     pub sleep_blockers: Vec<SleepBlocker>,
     /// 麥克風、播放聲音與相機的使用狀況。
     pub av: AvUsage,
+    /// 多久沒碰鍵盤滑鼠（秒）；讀不到時 None。
+    pub idle_secs: Option<f64>,
+    /// Time Machine 狀態；沒設定時 None。
+    pub time_machine: Option<TimeMachineInfo>,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -108,6 +113,8 @@ pub(crate) struct SensorHub {
     /// PMP 頻寬訂閱（記憶體頻寬、媒體引擎、Neural Engine 活動時間都從這裡來）。
     pmp: Mutex<Option<PmpReader>>,
     procs: Mutex<ProcTracker>,
+    /// Time Machine 狀態快取（tmutil 不是每秒都跑）。
+    time_machine: Mutex<TimeMachineTracker>,
     /// 最近一次讀藍牙的時刻與結果。
     bluetooth: Mutex<(Option<Instant>, Option<Vec<BluetoothDevice>>)>,
     /// 最近一次讀螢幕清單的時刻與結果。
@@ -121,7 +128,7 @@ pub(crate) struct SensorHub {
 impl SensorHub {
     /// 建立尚未開啟 SMC 的空殼。
     pub fn new() -> SensorHub {
-        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new(None), procs: Mutex::new(ProcTracker::new()), bluetooth: Mutex::new((None, None)), displays: Mutex::new((None, Vec::new())), smart: Mutex::new((None, None)), opened: Mutex::new(false), latest: Mutex::new(None) }
+        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new(None), procs: Mutex::new(ProcTracker::new()), time_machine: Mutex::new(TimeMachineTracker::new()), bluetooth: Mutex::new((None, None)), displays: Mutex::new((None, Vec::new())), smart: Mutex::new((None, None)), opened: Mutex::new(false), latest: Mutex::new(None) }
     }
 
     /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
@@ -204,6 +211,8 @@ impl SensorHub {
             wifi: wifi::read_wifi(),
             sleep_blockers: sleep::read_sleep_blockers(),
             av: avuse::read_av_usage(),
+            idle_secs: sys::idle_seconds(),
+            time_machine: self.time_machine.lock().unwrap().read(),
         };
         // 電池的 USB-C 供電清單補上插著的裝置名稱（PortIndex 對上 Port-USB-C@N）
         if let Some(b) = &mut r.battery {

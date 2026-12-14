@@ -6,3 +6,5 @@ version.workspace = true
 [dependencies]
 osview-model.workspace = true
 skia-safe.workspace = true
+# 本地時間（Time Machine 上次備份的時刻）用 localtime_r
+libc = "0.2"
