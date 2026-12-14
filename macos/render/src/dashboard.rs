@@ -241,11 +241,11 @@ impl Dashboard {
             // 兩行模式時名稱與第二行一起往中間靠
             let ty = if three_lines { r.top + 4.0 } else { r.top + (item_h - 36.0) / 2.0 };
             gfx::text(c, &ellipsize(&it.name, 15.0, Face::Ui, tw), tx, ty, 15.0, theme::TEXT_STRONG, Face::Ui, TextAlign::Left);
-            let sub_face = face_for(&it.sub, false);
-            gfx::text(c, &ellipsize(&it.sub, 12.0, sub_face, tw), tx, ty + 20.0, 12.0, theme::TEXT_DIM, sub_face, TextAlign::Left);
+            let (sub, sub_face) = fit_line(&it.sub, 12.0, tw);
+            gfx::text(c, &sub, tx, ty + 20.0, 12.0, theme::TEXT_DIM, sub_face, TextAlign::Left);
             if three_lines && !it.value.is_empty() {
-                let vf = face_for(&it.value, false);
-                gfx::text(c, &ellipsize(&it.value, 12.0, vf, tw), tx, r.top + 39.0, 12.0, it.alert.unwrap_or(theme::TEXT_SOFT), vf, TextAlign::Left);
+                let (value, vf) = fit_line(&it.value, 12.0, tw);
+                gfx::text(c, &value, tx, r.top + 39.0, 12.0, it.alert.unwrap_or(theme::TEXT_SOFT), vf, TextAlign::Left);
             } else if let Some(color) = it.alert {
                 let mut dot = Paint::default();
                 dot.set_anti_alias(true);
@@ -435,5 +435,54 @@ fn draw_background(c: &Canvas, size: Size, accent: Color) {
             p.set_shader(sh);
             c.draw_rect(full, &p);
         }
+    }
+}
+
+/// 側欄一行放不下時依序退讓，回傳要畫的字與字型：
+/// 1. 全形空白（項目之間的分隔）換成半形空白；
+/// 2. 速率單位縮短（「453 KB/s」→「453K」、「74 Kbps」→「74K」），數字比單位重要；
+/// 3. 只縮第一段（例如很長的 App 名稱），後面的數字保留；
+/// 4. 還是放不下就整行加「…」。
+fn fit_line(text: &str, size: f32, max_w: f32) -> (String, Face) {
+    let fits = |t: &str| gfx::measure(t, size, face_for(t, false)) <= max_w;
+    if fits(text) {
+        return (text.to_string(), face_for(text, false));
+    }
+    let narrow = text.replace('　', " ");
+    let compact = compact_units(&narrow);
+    for t in [&narrow, &compact] {
+        if fits(t) {
+            return (t.clone(), face_for(t, false));
+        }
+    }
+    if let Some((head, tail)) = text.split_once('　') {
+        let tail = format!(" {}", compact_units(tail));
+        let face = face_for(text, false);
+        let room = max_w - gfx::measure(&tail, size, face);
+        if room > max_w * 0.35 {
+            let t = format!("{}{tail}", ellipsize(head, size, face, room));
+            return (t, face);
+        }
+    }
+    let face = face_for(&compact, false);
+    (ellipsize(&compact, size, face, max_w), face)
+}
+
+/// 「453 KB/s」→「453K」、「8.4 MB/s」→「8.4M」、「134 Kbps」→「134K」、「1.2 Gbps」→「1.2G」；其他字不動。
+fn compact_units(s: &str) -> String {
+    [(" KB/s", "K"), (" MB/s", "M"), (" GB/s", "G"), (" Kbps", "K"), (" Mbps", "M"), (" Gbps", "G")]
+        .iter()
+        .fold(s.to_string(), |acc, (from, to)| acc.replace(from, to))
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::compact_units;
+
+    #[test]
+    fn compact_units_keeps_numbers() {
+        assert_eq!(compact_units("讀 453 KB/s 寫 12.5 MB/s"), "讀 453K 寫 12.5M");
+        assert_eq!(compact_units("送 134 Kbps 收 1.2 Gbps"), "送 134K 收 1.2G");
+        assert_eq!(compact_units("整機 7.1 W"), "整機 7.1 W");
     }
 }

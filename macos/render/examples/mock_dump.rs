@@ -116,7 +116,7 @@ fn main() {
             compress_bps: 3.2e6, decompress_bps: 1.1e6, swapout_bps: 0.0, swapin_bps: 0.0,
         },
         disks: vec![DiskSample {
-            index: 0, model: "APPLE SSD AP0512Z".into(), active: 3.0, avg_response_ms: 0.4, read_bps: 1.2e6, write_bps: 3.4e5,
+            index: 0, model: "APPLE SSD AP0512Z".into(), active: 3.0, avg_response_ms: 0.4, read_bps: 1.31e7, write_bps: 4.67e5,
             capacity: 494_384_795_648, volume_used: Some(13_000_000_000), volume_free: Some(217_000_000_000), internal: true, temp: Some(43.8),
             smart: Some(SmartInfo { critical_warning: 0, temp_c: Some(31.0), available_spare: 100, spare_threshold: 99, percent_used: 1,
                 bytes_read: 12_400_000_000_000, bytes_written: 6_800_000_000_000, power_cycles: 412, power_on_hours: 1830, unsafe_shutdowns: 4,
