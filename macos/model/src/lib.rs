@@ -210,7 +210,7 @@ pub struct CpuSample {
     pub p_temp: Option<TempPair>,
     /// 節能核心溫度（平均與最高，°C）。
     pub e_temp: Option<TempPair>,
-    /// CPU 功耗（瓦）；來自 SMC 的 PHPS（M5 用忙迴圈校正過），沒有時退回 PHPC（M4 原本用的、推測值）。
+    /// CPU 功耗（瓦）；SMC 的 PHPS 大於 0 時用它（M5 用忙迴圈校正過），讀到 0 或沒有時改用 PHPC（M4 用的，會跟著負載動）。
     pub power_w: Option<f32>,
     /// power_w 讀的 SMC 鍵名（"PHPS" 或 "PHPC"）；讀不到時 None。
     pub power_key: Option<&'static str>,

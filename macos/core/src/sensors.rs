@@ -40,9 +40,9 @@ pub(crate) struct SensorReadings {
     pub ssd_temp: Option<f32>,
     /// 整機功耗（瓦，PSTR）。
     pub system_w: Option<f32>,
-    /// CPU 功耗（瓦，SMC 的 PHPS，沒有時退回 PHPC）。
+    /// CPU 功耗（瓦）：SMC 的 PHPS 讀到大於 0 時用它（M5），讀到 0 或沒有這個鍵時改用 PHPC（M4 的 PHPS 永遠是 0）。
     pub cpu_w: Option<f32>,
-    /// cpu_w 讀的是哪個 SMC 鍵（"PHPS" 或 "PHPC"）；兩個都沒有時 None。
+    /// cpu_w 這次讀的是哪個 SMC 鍵（"PHPS" 或 "PHPC"），每次讀值可能不同；兩個都沒有時 None。
     pub cpu_w_key: Option<&'static str>,
     /// 風扇目前轉速（rpm）；沒有風扇時 None。
     pub fan_rpm: Option<f32>,
@@ -90,8 +90,9 @@ struct SmcState {
     battery: Vec<Key>,
     ssd: Option<Key>,
     pstr: Option<Key>,
-    /// CPU 功耗鍵與它的名字：優先 PHPS（M5 校正過），沒有時 PHPC（M4 原本用的）。
-    cpu: Option<(Key, &'static str)>,
+    /// CPU 功耗的兩個候選鍵：PHPS（M5 校正過）與 PHPC（M4 用的）；每次 refresh 依讀值挑。
+    phps: Option<Key>,
+    phpc: Option<Key>,
     fan: Option<(Key, Option<Key>, Option<Key>)>,
 }
 
@@ -150,7 +151,8 @@ impl SensorHub {
         let state = SmcState {
             ssd: smc.key("TH0x"),
             pstr: smc.key("PSTR"),
-            cpu: smc.key("PHPS").map(|k| (k, "PHPS")).or_else(|| smc.key("PHPC").map(|k| (k, "PHPC"))),
+            phps: smc.key("PHPS"),
+            phpc: smc.key("PHPC"),
             fan,
             p,
             e,
@@ -254,10 +256,15 @@ impl SensorHub {
             }
             r.ssd_temp = read(&s.ssd).filter(|t| (1.0..=130.0).contains(t));
             r.system_w = read(&s.pstr).filter(|w| *w >= 0.0);
-            if let Some((k, name)) = &s.cpu {
-                r.cpu_w = s.smc.read_key(k).map(|v| v as f32).filter(|w| *w >= 0.0);
-                r.cpu_w_key = Some(name);
-            }
+            // PHPS 讀到 0 就當這台沒有用它（M4），改讀 PHPC；PHPC 也沒有時才顯示 PHPS 的 0
+            let phps = read(&s.phps).filter(|w| *w >= 0.0);
+            let phpc = read(&s.phpc).filter(|w| *w >= 0.0);
+            (r.cpu_w, r.cpu_w_key) = match (phps, phpc) {
+                (Some(w), _) if w > 0.0 => (Some(w), Some("PHPS")),
+                (_, Some(w)) => (Some(w), Some("PHPC")),
+                (Some(w), None) => (Some(w), Some("PHPS")),
+                (None, None) => (None, s.phps.as_ref().map(|_| "PHPS").or(s.phpc.as_ref().map(|_| "PHPC"))),
+            };
             if let Some((ac, mn, mx)) = &s.fan {
                 r.fan_rpm = s.smc.read_key(ac).map(|v| v as f32);
                 r.fan_min = read(mn);
@@ -319,7 +326,9 @@ fn thermal_state() -> ThermalState {
 //   PHPC 推測是 CPU（閒置約 1.6 W）。PDTR 是 DC 輸入，數字跟 PSTR 對不起來，沒用。
 // 2026-12-13 M5（Mac17,3）的 PHPC 不是 CPU：效能核心跑滿時一直約 0.05 W。用忙迴圈校正後改讀 PHPS（＝PZC0）：
 //   閒置 0.28，1／4／10 個執行緒時 3.8／11.1／12.7 W，跟那些行程的 ri_energy_nj 合計（2.8／10.2／11.8 W）差 0.5～0.9 W。
-//   PP0b 像是只算效能核心叢集（加開節能核心仍停在 8.7）。M4 有沒有 PHPS、意義是否相同沒驗證。
+//   PP0b 像是只算效能核心叢集（加開節能核心仍停在 8.7）。
+// 2026-12-14 M4 Mac mini（Mac16,10）有 PHPS 鍵但永遠 0.000；PHPC 平常／4／10 個忙迴圈時 9.1／19.6／25.9 W，跟著負載動。
+//   所以不能用「鍵存在」挑，改成每次看 PHPS 是否大於 0。別改回只看鍵存不存在，M4 會顯示 0 W。
 // 2026-12-13 PMP（記憶體頻寬，以及 M5 的 ANE 活動量）在這條執行緒讀：PMP 每讀一次約 12 毫秒，放進取樣執行緒的
 //   主訂閱會讓每次 IOReport 從約 4 毫秒變 16 毫秒。所以這些曲線是每秒一格，跟溫度一樣。
 // 2026-12-10 SMC 只在這條執行緒讀（列鍵＋每秒約 80 次呼叫）；取樣執行緒絕不碰 SMC，否則 30 次/秒會被拖慢。
