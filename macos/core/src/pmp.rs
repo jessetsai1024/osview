@@ -360,6 +360,7 @@ mod tests {
 // 2026-12-14 M4 跟 sudo powermetrics 的 ANE Power 對照（Vision 圖片分類，忙 0.1／0.25／0.5／全速）：
 //   ANE0 全部檔位的時間比例一律約 100%，停工後 ANE 耗電只剩 7 mW 仍顯示 100% 約 5 秒（開著待命，流量落在最低一檔 1 GB/s）。
 //   去掉最低檔後是 3／9／17.5／47%，ANE 耗電約 25／66／140／400 mW，比值穩定在 7～8，所以 ane_active_percent 改成去掉最低檔。
-//   媒體引擎（AVE／AVD／MSR）仍用 active_percent，有沒有同樣的待命問題沒驗證。
+//   媒體引擎（AVE／AVD／MSR）仍用 active_percent：ffmpeg 硬體編碼 4K HEVC 時 AVE 全部 100%、去掉最低檔 97%，
+//   硬體解碼時 AVD 5%、MSR 8～9%，兩種算法幾乎一樣；停下來的下一秒就是 0%，沒有 ANE 那種待命問題，不用改。
 // 2026-12-13 單元名只驗證過 EACC0／PACC0（CPU 叢集）、AGX（GPU）、ANE0、ANS（SSD 控制器）；ISP、DISP、AVE 等是依名稱推測。
 // #endregion
