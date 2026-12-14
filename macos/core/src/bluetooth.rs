@@ -90,15 +90,16 @@ fn part_order(part: &str) -> u8 {
     match part { "電量" => 0, "左耳" => 1, "右耳" => 2, "充電盒" => 3, _ => 4 }
 }
 
-/// device_minorType 換成中文：耳機、滑鼠、鍵盤、觸控板；其他照原樣（空的寫「藍牙裝置」）。
+/// device_minorType 換成中文：耳機、滑鼠、鍵盤、觸控板；前面帶「Magic 」的（巧控板回報「Magic Trackpad」）也一樣。
+/// 其他照原樣（空的寫「藍牙裝置」）。
 fn kind_name(kind: &str) -> String {
-    match kind {
+    match kind.strip_prefix("Magic ").unwrap_or(kind) {
         "Headphones" | "Headset" => "耳機",
         "Mouse" => "滑鼠",
         "Keyboard" => "鍵盤",
         "Trackpad" => "觸控板",
         "" => "藍牙裝置",
-        other => other,
+        _ => kind,
     }
     .to_string()
 }
@@ -131,6 +132,7 @@ mod tests {
         let ioreg = [("0011aabbccdd".to_string(), 81.0)];
         let list = parse(&serde_json::from_str(json).unwrap(), &ioreg).unwrap();
         assert_eq!((list[0].batteries[0].part.as_str(), list[0].batteries[0].percent), ("電量", 81.0));
+        assert_eq!(list[0].kind, "觸控板");
         assert!(list[1].batteries.is_empty());
         // system_profiler 已經有電量時不覆蓋
         assert_eq!(list[2].batteries[0].percent, 45.0);

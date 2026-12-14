@@ -262,13 +262,14 @@ fn rusage(pid: i32) -> Option<RusageV6> {
 }
 
 /// 【行為】行程所屬的 App 名稱：執行檔路徑裡最外層的「X.app」取 X（所以 Code Helper 會算在 Visual Studio Code 底下）；
-///   不在 .app 裡的用行程名稱。都讀不到時回「pid N」。
+///   不在 .app 裡、而且執行檔名稱只是版本號的（例如 …/claude/versions/2.1.346），用上層的資料夾名稱（claude）；
+///   其他用行程名稱。都讀不到時回「pid N」。
 pub(crate) fn app_name(pid: i32) -> String {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32) };
     if n > 0 {
         let path = String::from_utf8_lossy(&buf[..n as usize]).into_owned();
-        if let Some(name) = outermost_app(&path) {
+        if let Some(name) = outermost_app(&path).or_else(|| versioned_tool(&path)) {
             return name;
         }
     }
@@ -285,6 +286,17 @@ fn outermost_app(path: &str) -> Option<String> {
     path.split('/').find_map(|c| c.strip_suffix(".app")).filter(|n| !n.is_empty()).map(str::to_string)
 }
 
+/// 執行檔名稱只是版本號（只有數字和點，例如 2.1.346）時，往上找第一個不是版本號、也不是 versions 的資料夾名稱；
+/// 「…/claude/versions/2.1.346」取出「claude」。檔名不是版本號時 None。
+fn versioned_tool(path: &str) -> Option<String> {
+    let is_version = |s: &str| !s.is_empty() && s.contains('.') && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let mut parts = path.split('/').rev().filter(|c| !c.is_empty());
+    if !is_version(parts.next()?) {
+        return None;
+    }
+    parts.find(|c| !is_version(c) && !c.eq_ignore_ascii_case("versions")).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +308,14 @@ mod tests {
             Some("Visual Studio Code".into())
         );
         assert_eq!(outermost_app("/usr/libexec/rapportd"), None);
+    }
+
+    #[test]
+    fn names_version_numbered_executables_by_folder() {
+        assert_eq!(versioned_tool("/Users/x/.local/share/claude/versions/2.1.346"), Some("claude".into()));
+        assert_eq!(versioned_tool("/opt/tool/1.2/1.2.3"), Some("tool".into()));
+        assert_eq!(versioned_tool("/usr/libexec/rapportd"), None);
+        assert_eq!(versioned_tool("/usr/bin/python3"), None);
     }
 
     #[test]

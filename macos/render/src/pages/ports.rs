@@ -1,6 +1,6 @@
 //! 連接埠頁：每個實體埠（USB-C、MagSafe 等）一張卡片：連線狀態、正在用的傳輸、充電器協商或對外供電、插著的 USB 裝置；
 //! 下面列出已連線的藍牙裝置與電量。埠來自 IORegistry（IOPort、IOUSBHostDevice），對外供電來自電池的 PowerOutDetails
-//! （只有筆電有），每秒更新；藍牙來自 system_profiler，約每 15 秒更新。
+//! （只有筆電有），每秒更新；藍牙來自 system_profiler，約每 15 秒更新（巧控配件的電量另外從 IORegistry 補）。
 
 use osview_model::{BluetoothDevice, DisplayInfo, PortInfo, Snapshot, UsbDevice};
 use skia_safe::{Canvas, Rect};
@@ -123,6 +123,7 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
     let spec: Vec<(String, String)> = vec![
         ("資料來源".to_string(), "IORegistry（IOPort、IOUSBHostDevice）".to_string()),
         ("藍牙、螢幕".to_string(), "system_profiler，約每 15 秒更新".to_string()),
+        ("藍牙電量".to_string(), "system_profiler＋IORegistry".to_string()),
         ("充電器".to_string(), "USB-PD 協商的上限，不是實際用量".to_string()),
         ("對外供電".to_string(), if s.battery.is_some() { "電池的 PowerOutDetails".to_string() } else { "這台讀不到".to_string() }),
     ];
