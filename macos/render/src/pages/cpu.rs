@@ -92,7 +92,7 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
             None => StatItem::new("效能核心時脈", format::cluster_clock(cpu.p_cluster_mhz)).note(max_note(topo.p_max_mhz)),
         },
         StatItem::new("節能核心時脈", format::cluster_clock(cpu.e_cluster_mhz)).note(max_note(topo.e_max_mhz)),
-        StatItem::new("CPU 功耗", format::watts(cpu.power_w)).note(cpu.power_key.map_or(String::new(), |k| format!("SMC {k}"))),
+        StatItem::new("CPU 功耗", format::watts(cpu.power_w)).note(cpu.power_key.map_or(String::new(), |k| format!("估計值（SMC {k}）"))),
         StatItem::new("處理程序", cpu.processes.to_string()),
         StatItem::new("執行緒", threads),
         StatItem::new("運作時間", format::uptime(cpu.uptime)),
