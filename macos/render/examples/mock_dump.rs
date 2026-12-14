@@ -1,5 +1,6 @@
 //! 用假資料把每一頁畫成 PNG，給還沒接上取樣層時檢查版面用。數字取自設計稿簡報（這台 Mac mini M4 的實測值）。
 //! 用法：cargo run -p osview-render --example mock_dump -- [資料夾] [寬] [高] [倍率]
+//! 環境變數 MOCK_THERMAL=fair／serious／critical 把系統熱狀態改成偏熱／嚴重／危急、並假裝正在降頻，看 CPU 頁與側欄的警示（預設正常、不降頻）。
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -106,6 +107,8 @@ fn main() {
             total: 18.0, per_core: per_core.to_vec(), core_mhz: Some(mhz.to_vec()), p_cluster_mhz: Some(1900.0), e_cluster_mhz: Some(2060.0),
             processes: 1041, threads: Some(5301), load_avg: [2.97, 2.87, 2.59], uptime: Duration::from_secs(3 * 86400 + 21 * 3600 + 34 * 60),
             p_temp: Some(TempPair { avg: 58.6, max: 62.2 }), e_temp: Some(TempPair { avg: 54.6, max: 59.8 }), power_w: Some(2.2), power_key: Some("PHPS"),
+            // MOCK_THERMAL 有設時順便假裝正在降頻（上限的 91%）
+            throttle: std::env::var("MOCK_THERMAL").ok().map(|_| 0.91),
         },
         memory: MemorySample {
             total: 24 * gb, app: (9.7 * gb as f64) as u64, wired: (3.7 * gb as f64) as u64, compressed: (4.7 * gb as f64) as u64,
@@ -130,7 +133,12 @@ fn main() {
         ane: Some(AneSample { activity: 0.0, source: AneSource::Interrupts }),
         power: PowerSample {
             system_w: Some(6.6), fan_rpm: Some(1000.0), fan_min: Some(1000.0), fan_max: Some(4900.0),
-            memory_temp: Some(TempPair { avg: 44.9, max: 48.5 }), thermal: ThermalState::Nominal,
+            memory_temp: Some(TempPair { avg: 44.9, max: 48.5 }), thermal: match std::env::var("MOCK_THERMAL").as_deref() {
+                Ok("fair") => ThermalState::Fair,
+                Ok("serious") => ThermalState::Serious,
+                Ok("critical") => ThermalState::Critical,
+                _ => ThermalState::Nominal,
+            },
         },
         battery: Some(BatterySample {
             percent: 62.0, state: ChargeState::Charging, external: true, voltage: 12.61, amperage_ma: 1900.0,

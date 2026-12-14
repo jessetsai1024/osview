@@ -16,7 +16,8 @@ pub fn thermal_name(t: ThermalState) -> &'static str {
     match t { ThermalState::Nominal => "正常", ThermalState::Fair => "偏熱", ThermalState::Serious => "嚴重", ThermalState::Critical => "危急" }
 }
 
-fn thermal_color(t: ThermalState) -> Color {
+/// 【行為】熱狀態的代表色：正常綠、偏熱黃、嚴重與危急紅。CPU 頁的警示與側欄也用它。
+pub fn thermal_color(t: ThermalState) -> Color {
     match t { ThermalState::Nominal => theme::DISK, ThermalState::Fair => theme::WARN, _ => theme::DANGER }
 }
 

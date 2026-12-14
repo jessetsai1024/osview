@@ -61,7 +61,7 @@ fn main() {
         let net = s.nics.iter().map(|n| format!("{} 收 {:.1} 送 {:.1} KB/s", n.key, n.recv_bps / 1e3, n.send_bps / 1e3)).collect::<Vec<_>>().join("；");
         let t = |p: Option<TempPair>| p.map_or("-".to_string(), |p| format!("{:.0}/{:.0}", p.avg, p.max));
         println!(
-            "[{i:>3}s] CPU {:5.1}%  P {:>4.0} E {:>4.0} MHz｜記憶體 App {:.2} 鎖定 {:.2} 壓縮 {:.2} 快取 {:.2} 可用 {:.2} GB（{:.0}%，{:?}）｜{disk}｜{net}｜GPU {:.0}% {:.0} MHz {:.2} W｜ANE {:.0}/s｜整機 {:.1} W CPU {:.2} W｜風扇 {:?}｜溫度 P {} E {} GPU {} 記憶體 {} SSD {:?}｜{:?}",
+            "[{i:>3}s] CPU {:5.1}%  P {:>4.0} E {:>4.0} MHz｜記憶體 App {:.2} 鎖定 {:.2} 壓縮 {:.2} 快取 {:.2} 可用 {:.2} GB（{:.0}%，{:?}）｜{disk}｜{net}｜GPU {:.0}% {:.0} MHz {:.2} W｜ANE {:.0}/s｜整機 {:.1} W CPU {:.2} W｜風扇 {:?}｜溫度 P {} E {} GPU {} 記憶體 {} SSD {:?}｜{:?}｜降頻 {:?}",
             s.cpu.total,
             s.cpu.p_cluster_mhz.unwrap_or(f32::NAN),
             s.cpu.e_cluster_mhz.unwrap_or(f32::NAN),
@@ -85,6 +85,7 @@ fn main() {
             t(s.power.memory_temp),
             s.disks.iter().find(|d| d.internal).and_then(|d| d.temp),
             s.power.thermal,
+            s.cpu.throttle,
         );
     }
     if let Some(s) = sampler.latest() {

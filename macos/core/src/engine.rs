@@ -1,7 +1,7 @@
 //! 取樣引擎：持有 IOReport 訂閱、CPU tick 基準、磁碟與網卡追蹤器、GPU 節點與歷史環狀緩衝區，
 //! 一次呼叫 sample 就讀完所有快速資料來源、組出一份 Snapshot。不含執行緒與排程（那在 sampler.rs），也不碰 SMC。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -122,6 +122,10 @@ pub(crate) struct Engine {
     prev_vm: Option<([u64; 4], Instant)>,
     last_per_core: Vec<f32>,
     last_total: f32,
+    /// 最近 THROTTLE_WINDOW 內每次取樣的（時刻、效能核心叢集時脈 MHz、效能核心平均使用率 %），判斷降頻用。
+    p_window: VecDeque<(Instant, f32, f32)>,
+    /// 上一次取樣是否判定為降頻中；throttle_ratio 靠它做遲滯，避免在門檻附近閃。
+    throttling: bool,
     disks: DiskTracker,
     nics: NicTracker,
     gpu: Option<GpuReader>,
@@ -147,6 +151,8 @@ impl Engine {
             prev_vm: None,
             last_per_core: vec![0.0; n],
             last_total: 0.0,
+            p_window: VecDeque::new(),
+            throttling: false,
             disks: DiskTracker::new(),
             nics: NicTracker::new(),
             gpu: GpuReader::open(),
@@ -360,6 +366,25 @@ impl Engine {
         if let Some(v) = e_cluster_mhz {
             self.rec.push_str(keys::CPU_E_FREQ, v);
         }
+        // 降頻判斷：效能核心叢集時脈與平均使用率，留最近 THROTTLE_WINDOW 的取樣
+        let now = Instant::now();
+        if let Some(mhz) = p_cluster_mhz {
+            let p: Vec<f32> = topo.cores.iter().filter(|c| c.is_performance).filter_map(|c| per_core.get(c.index).copied()).collect();
+            if !p.is_empty() {
+                self.p_window.push_back((now, mhz, p.iter().sum::<f32>() / p.len() as f32));
+            }
+        }
+        while self.p_window.front().is_some_and(|(t, _, _)| now.duration_since(*t) > THROTTLE_WINDOW) {
+            self.p_window.pop_front();
+        }
+        let covered = self.p_window.front().map_or(Duration::ZERO, |(t, _, _)| now.duration_since(*t));
+        let throttle = if covered >= THROTTLE_WINDOW.mul_f32(0.8) {
+            let w: Vec<(f32, f32)> = self.p_window.iter().map(|&(_, m, b)| (m, b)).collect();
+            topo.p_max_mhz.and_then(|max| throttle_ratio(&w, max, self.throttling))
+        } else {
+            None
+        };
+        self.throttling = throttle.is_some();
         let p_temp = sensors.and_then(|s| s.p_temp);
         let e_temp = sensors.and_then(|s| s.e_temp);
         let power_w = sensors.and_then(|s| s.cpu_w);
@@ -386,6 +411,7 @@ impl Engine {
             e_temp,
             power_w,
             power_key: sensors.and_then(|s| s.cpu_w_key),
+            throttle,
         }
     }
 
@@ -464,9 +490,47 @@ fn sample_memory(total: u64, rec: &mut Recorder, prev_vm: &mut Option<([u64; 4],
     m
 }
 
+/// 判斷降頻用的時間窗：逐秒的叢集時脈在降頻時會在上限與上限的 85% 之間跳，看單一取樣會一直閃。
+const THROTTLE_WINDOW: Duration = Duration::from_secs(15);
+
+/// 【行為】window 是一段時間內每次取樣的（效能核心叢集時脈 MHz、效能核心平均使用率 %）。平均使用率 ≥ 80%
+///   且平均時脈低於上限 max_mhz 的門檻時，回傳平均時脈 ÷ 上限（正在降頻）；否則（含空的、上限不合理）None。
+///   門檻有遲滯：還沒降頻時要低於 97% 才算開始，已經在降頻（was_throttling）時要回到 98% 以上才算結束。
+///   不忙時時脈本來就會往下調，不算降頻。
+/// 【AI-NOTES】遲滯是 12-14 下午第二次燒機加的：15 秒平均剛跌破 97% 時會在門檻上下晃，
+///   實測第 220 秒亮、230 秒熄一秒、231 秒又亮。拿三份紀錄重播，97%／98% 遲滯都只切換 1 次。
+fn throttle_ratio(window: &[(f32, f32)], max_mhz: f32, was_throttling: bool) -> Option<f32> {
+    if window.is_empty() || max_mhz <= 0.0 { return None; }
+    let n = window.len() as f32;
+    let busy = window.iter().map(|w| w.1).sum::<f32>() / n;
+    let k = window.iter().map(|w| w.0).sum::<f32>() / n / max_mhz;
+    let limit = if was_throttling { 0.98 } else { 0.97 };
+    (busy >= 80.0 && k < limit).then_some(k)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn throttle_needs_busy_cores_and_a_low_average() {
+        // 跑滿、平均時脈 4200／4464 ≈ 94%：降頻
+        let hot = [(4464.0, 100.0), (3936.0, 100.0)];
+        assert!((throttle_ratio(&hot, 4464.0, false).unwrap() - 4200.0 / 4464.0).abs() < 1e-4);
+        // 跑滿、偶爾掉一下但平均仍在 97% 以上：不算
+        let blip = [(4464.0, 100.0), (4464.0, 100.0), (4464.0, 100.0), (4240.0, 100.0)];
+        assert_eq!(throttle_ratio(&blip, 4464.0, false), None);
+        // 時脈低但沒在忙：不算
+        assert_eq!(throttle_ratio(&[(1200.0, 20.0)], 4464.0, false), None);
+        assert_eq!(throttle_ratio(&[], 4464.0, false), None);
+        assert_eq!(throttle_ratio(&hot, 0.0, false), None);
+        // 遲滯：平均 97.5% 時，還沒降頻就不算開始，已經在降頻就繼續算
+        let edge = [(4352.4, 100.0)];
+        assert_eq!(throttle_ratio(&edge, 4464.0, false), None);
+        assert!(throttle_ratio(&edge, 4464.0, true).is_some());
+        // 回到 98% 以上就結束
+        assert_eq!(throttle_ratio(&[(4400.0, 100.0)], 4464.0, true), None);
+    }
 
     #[test]
     fn ring_orders_oldest_first_and_change_rate_keeps_history() {

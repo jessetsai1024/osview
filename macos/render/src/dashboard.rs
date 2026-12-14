@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use osview_model::{keys, window_seconds_for, Snapshot, ALLOWED_SPEEDS, DEFAULT_SPEED};
+use osview_model::{keys, window_seconds_for, Snapshot, ThermalState, ALLOWED_SPEEDS, DEFAULT_SPEED};
 use skia_safe::gradient::{shaders, Colors, Gradient, Interpolation};
 use skia_safe::{Canvas, Color, Color4f, Paint, Point, Rect, Size, TileMode};
 
@@ -72,6 +72,8 @@ struct SideItem {
     color: Color,
     history: Option<Vec<f32>>,
     max: f32,
+    /// 第三行要用的警示色（例如熱狀態偏熱時）；None 用一般的淡色。兩行模式看不到第三行時，改在名稱右邊畫一個這個顏色的小點。
+    alert: Option<Color>,
 }
 
 /// 【職責】整個內容區（標題列以下）的畫面：背景、左側裝置清單（含迷你即時圖）、右側目前選取的頁面；
@@ -243,7 +245,12 @@ impl Dashboard {
             gfx::text(c, &ellipsize(&it.sub, 12.0, sub_face, tw), tx, ty + 20.0, 12.0, theme::TEXT_DIM, sub_face, TextAlign::Left);
             if three_lines && !it.value.is_empty() {
                 let vf = face_for(&it.value, false);
-                gfx::text(c, &ellipsize(&it.value, 12.0, vf, tw), tx, r.top + 39.0, 12.0, theme::TEXT_SOFT, vf, TextAlign::Left);
+                gfx::text(c, &ellipsize(&it.value, 12.0, vf, tw), tx, r.top + 39.0, 12.0, it.alert.unwrap_or(theme::TEXT_SOFT), vf, TextAlign::Left);
+            } else if let Some(color) = it.alert {
+                let mut dot = Paint::default();
+                dot.set_anti_alias(true);
+                dot.set_color(color);
+                c.draw_circle((r.right - 14.0, ty + 9.0), 4.0, &dot);
             }
             y += item_h + ITEM_GAP;
         }
@@ -266,17 +273,25 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             // 效能核心叢集整段閒置（0）時改顯示節能核心的時脈；兩個都閒置時顯示「閒置」
             sub: format!("{:.0}%　{}", s.cpu.total, format::cluster_clock(
                 s.cpu.p_cluster_mhz.filter(|m| *m > 0.0).or(s.cpu.e_cluster_mhz.filter(|m| *m > 0.0)).or(s.cpu.p_cluster_mhz))),
-            value: s.cpu.p_temp.map(|t| format!("{:.1} °C", t.avg)).unwrap_or_default(),
+            // 熱狀態不是「正常」或正在降頻時第三行前面加上警示，例如「偏熱・降頻至 93%・96.2 °C」
+            value: {
+                let mut parts = Vec::new();
+                if s.power.thermal != ThermalState::Nominal { parts.push(pages::power::thermal_name(s.power.thermal).to_string()); }
+                if let Some(k) = s.cpu.throttle { parts.push(format!("降頻至 {:.0}%", k * 100.0)); }
+                if let Some(t) = s.cpu.p_temp { parts.push(format!("{:.1} °C", t.avg)); }
+                parts.join("・")
+            },
             color: theme::P_CORE,
             history: hist(s, keys::CPU_TOTAL),
             max: 100.0,
+            alert: thermal_alert(s).or_else(|| s.cpu.throttle.map(|_| theme::WARN)),
         },
     ];
     if let Some(a) = &s.apps {
         let h = hist(s, keys::APPS_ENERGY);
         let peak = h.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
         let sub = a.apps.first().map_or(String::new(), |t| format!("{}　{}", t.name, pages::apps::energy_text(t.energy_w)));
-        list.push(SideItem { page: PageRef::new(PageKind::Apps, ""), name: "App 排行".into(), sub,
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Apps, ""), name: "App 排行".into(), sub,
             // 有 App 在擋睡眠時第三行改成提醒
             value: match s.sleep_blockers.first() {
                 Some(b) => format!("{} 在阻止睡眠", b.app),
@@ -293,6 +308,7 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             color: theme::MEMORY,
             history: hist(s, keys::MEMORY_PERCENT),
             max: 100.0,
+            alert: None,
         },
     ]);
     if let Some(b) = &s.bandwidth {
@@ -303,12 +319,12 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
             (Some(r), Some(w)) if r >= 4.0 || w >= 4.0 => format!("讀 {r:.1}　寫 {w:.1} GB/s"),
             _ => "流量很少".to_string(),
         };
-        list.push(SideItem { page: PageRef::new(PageKind::Bandwidth, ""), name: "記憶體頻寬".into(),
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Bandwidth, ""), name: "記憶體頻寬".into(),
             sub: format!("DRAM {}", pages::bandwidth::value_text(b.total_gbps, b.total_clipped, 4.0)), value, color: theme::MEMORY, history: h, max });
     }
     for d in &s.disks {
         let sub = if d.model.is_empty() { pages::disk::kind_text(d) } else { d.model.clone() };
-        list.push(SideItem { page: PageRef::new(PageKind::Disk, d.index.to_string()), name: format!("磁碟 {}", d.index), sub,
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Disk, d.index.to_string()), name: format!("磁碟 {}", d.index), sub,
             value: format!("讀 {}　寫 {}", format::rate(d.read_bps), format::rate(d.write_bps)),
             color: theme::DISK, history: hist(s, &keys::disk_active(d.index)), max: 100.0 });
     }
@@ -323,7 +339,7 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         };
         let peak = both.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
         let max = (format::nice_max(peak as f64 * 8.0, 100_000.0) / 8.0) as f32;
-        list.push(SideItem { page: PageRef::new(PageKind::Network, n.key.clone()), name: pages::network::kind_name(n).into(),
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Network, n.key.clone()), name: pages::network::kind_name(n).into(),
             // Wi-Fi 的第二行改成訊號強度，例如「en0　-30 dBm（極佳）」
             sub: match &n.wifi {
                 Some(w) => format!("{}　{} dBm（{}）", n.key, w.rssi_dbm, w.quality()),
@@ -334,7 +350,7 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
     }
     if let Some(g) = &s.gpu {
         let value = match g.temp { Some(t) => format!("{:.0}%　{:.1} °C", g.usage, t.avg), None => format!("{:.0}%", g.usage) };
-        list.push(SideItem { page: PageRef::new(PageKind::Gpu, ""), name: "GPU".into(), sub: pages::gpu::chip_text(s),
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Gpu, ""), name: "GPU".into(), sub: pages::gpu::chip_text(s),
             value, color: theme::GPU, history: hist(s, keys::GPU_USAGE), max: 100.0 });
     }
     if let Some(a) = &s.ane {
@@ -342,7 +358,7 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         let max = pages::ane::scale(a, h.as_deref());
         // 有媒體引擎時第二行改成它的摘要（例如「解碼 47%」），晶片名稱在頁面標題已經有了
         let sub = s.media.as_ref().map_or_else(|| s.static_info.cpu.name.clone(), pages::ane::media_summary);
-        list.push(SideItem { page: PageRef::new(PageKind::Ane, ""), name: "Neural Engine".into(), sub,
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Ane, ""), name: "Neural Engine".into(), sub,
             value: format!("{}（{}）", a.text(), if a.busy() { "運作中" } else { "閒置" }),
             color: theme::NPU, history: h, max });
     }
@@ -350,12 +366,17 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
     let h = hist(s, keys::POWER_SYSTEM);
     let max = pages::power::watt_scale(h.as_deref());
     list.push(SideItem { page: PageRef::new(PageKind::Power, ""), name: "功耗與散熱".into(), sub: format!("整機 {}", format::watts(p.system_w)),
-        value: p.fan_rpm.map(|r| format!("風扇 {r:.0} rpm")).unwrap_or_else(|| pages::power::thermal_name(p.thermal).to_string()),
-        color: theme::POWER, history: h, max });
+        // 有風扇的機型平常顯示轉速；熱狀態不是「正常」時兩個都顯示，例如「偏熱・風扇 4200 rpm」（待 M4 驗證）
+        value: match p.fan_rpm {
+            Some(r) if p.thermal != ThermalState::Nominal => format!("{}・風扇 {r:.0} rpm", pages::power::thermal_name(p.thermal)),
+            Some(r) => format!("風扇 {r:.0} rpm"),
+            None => pages::power::thermal_name(p.thermal).to_string(),
+        },
+        color: theme::POWER, history: h, max, alert: thermal_alert(s) });
     if let Some(b) = &s.battery {
         let (label, time) = pages::battery::time_text(b);
         let value = if b.minutes_to_empty.is_some() || b.minutes_to_full.is_some() { format!("{label} {time}") } else { pages::battery::power_text(b) };
-        list.push(SideItem { page: PageRef::new(PageKind::Battery, ""), name: "電池".into(),
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Battery, ""), name: "電池".into(),
             sub: format!("{:.0}%　{}", b.percent, pages::battery::state_name(b.state)), value,
             color: theme::BATTERY, history: hist(s, keys::BATTERY_PERCENT), max: 100.0 });
     }
@@ -371,12 +392,17 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         }));
         let h = hist(s, keys::PORTS_OUT);
         let peak = h.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
-        list.push(SideItem { page: PageRef::new(PageKind::Ports, ""), name: "連接埠".into(),
+        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Ports, ""), name: "連接埠".into(),
             sub: format!("已連接 {connected}／{}", s.ports.len()),
             value: if what.is_empty() { "沒有接東西".to_string() } else { what.join("・") },
             color: pages::ports::COLOR, history: h, max: format::nice_max(peak as f64 * 1.2, 5.0) as f32 });
     }
     list
+}
+
+// 熱狀態不是「正常」時回傳它的警示色，給 CPU 與功耗兩格側欄用。
+fn thermal_alert(s: &Snapshot) -> Option<Color> {
+    (s.power.thermal != ThermalState::Nominal).then(|| pages::power::thermal_color(s.power.thermal))
 }
 
 fn accent_of(p: &PageRef) -> Color {

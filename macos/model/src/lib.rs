@@ -214,6 +214,10 @@ pub struct CpuSample {
     pub power_w: Option<f32>,
     /// power_w 讀的 SMC 鍵名（"PHPS" 或 "PHPC"）；讀不到時 None。
     pub power_key: Option<&'static str>,
+    /// 正在降頻時是最近 15 秒效能核心叢集平均時脈 ÷ 上限（例如 0.93）；效能核心沒在忙、時脈在上限 97% 以上
+    /// （已經在降頻時是 98%，有遲滯）、
+    /// 或剛開始取樣資料不夠時 None。
+    pub throttle: Option<f32>,
 }
 
 /// 一組感測器的平均與最高溫度（°C）。

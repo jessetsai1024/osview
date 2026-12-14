@@ -1,10 +1,11 @@
 //! CPU 頁：逐核心使用率卡片（效能核心一排在上、節能核心一排在下，各自分色，卡上帶各核時脈）、
 //! 整體使用率環、統計數字（叢集時脈、溫度、功耗等）與規格表。版面依核准的設計稿 01「原版延續」。
 
-use osview_model::{CoreInfo, Snapshot};
+use osview_model::{CoreInfo, Snapshot, ThermalState};
 use skia_safe::{Canvas, Point, Rect};
 
 use crate::format;
+use crate::pages;
 use crate::gfx::{self, SeriesStyle, TextAlign};
 use crate::pagekit::{self, StatItem};
 use crate::theme::{self, with_alpha, Face};
@@ -26,7 +27,8 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
     if topo.efficient_core_count() > 0 {
         pagekit::legend(c, lx, y, theme::E_CORE, &format!("E-core × {}　節能核心", topo.efficient_core_count()), 12.0);
     }
-    gfx::text(c, "100%", a.right, y, 12.0, theme::TEXT_DIM, Face::Mono, TextAlign::Right);
+    let pct_w = gfx::text(c, "100%", a.right, y, 12.0, theme::TEXT_DIM, Face::Mono, TextAlign::Right);
+    thermal_badge(c, a.right - pct_w - 14.0, y, s.power.thermal);
     y += 30.0;
 
     // 底部區塊高度由規格表與三列統計決定
@@ -84,7 +86,11 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
     };
     let threads = cpu.threads.map_or_else(|| "—".to_string(), |t| t.to_string());
     let items = [
-        StatItem::new("效能核心時脈", format::cluster_clock(cpu.p_cluster_mhz)).note(max_note(topo.p_max_mhz)),
+        match cpu.throttle {
+            Some(k) => StatItem::new("效能核心時脈", format::cluster_clock(cpu.p_cluster_mhz))
+                .color(theme::WARN).note(format!("降頻中：上限的 {:.0}%", k * 100.0)),
+            None => StatItem::new("效能核心時脈", format::cluster_clock(cpu.p_cluster_mhz)).note(max_note(topo.p_max_mhz)),
+        },
         StatItem::new("節能核心時脈", format::cluster_clock(cpu.e_cluster_mhz)).note(max_note(topo.e_max_mhz)),
         StatItem::new("CPU 功耗", format::watts(cpu.power_w)).note(cpu.power_key.map_or(String::new(), |k| format!("SMC {k}"))),
         StatItem::new("處理程序", cpu.processes.to_string()),
@@ -95,6 +101,20 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, frac: f32) {
         StatItem::new("平均負載", format!("{:.2} {:.2} {:.2}", cpu.load_avg[0], cpu.load_avg[1], cpu.load_avg[2])).note("1 / 5 / 15 分鐘"),
     ];
     pagekit::stat_grid(c, stats_left, stats_top, stats_w, 3, 78.0, &items, 24.0);
+}
+
+// 熱狀態不是「正常」時，在圖例列右側（100% 字樣左邊）畫一個警示膠囊，例如「熱狀態 偏熱」（前面一個小方塊）；
+// right 是膠囊右緣、y 是該列文字頂端。正常時什麼都不畫。
+fn thermal_badge(c: &Canvas, right: f32, y: f32, t: ThermalState) {
+    if t == ThermalState::Nominal { return; }
+    let color = pages::power::thermal_color(t);
+    let text = format!("熱狀態 {}", pages::power::thermal_name(t));
+    let w = gfx::measure(&text, 12.0, Face::Ui) + 30.0;
+    let r = Rect::new(right - w, y - 4.0, right, y + 18.0);
+    gfx::fill_round(c, r, 11.0, with_alpha(color, 0.16));
+    gfx::stroke_round(c, r, 11.0, with_alpha(color, 0.7), 1.0);
+    gfx::chip(c, r.left + 10.0, y + 3.0, color, 8.0);
+    gfx::text(c, &text, r.left + 22.0, y, 12.0, color, Face::Ui, TextAlign::Left);
 }
 
 // 畫單一核心卡片：標籤、時脈（有才畫）、使用率與迷你曲線。
@@ -151,4 +171,17 @@ fn spec_rows(s: &Snapshot) -> Vec<(String, String)> {
 //   平滑由 Dashboard 的 DisplaySmoother 統一做（數字與外框都平滑、曲線維持真實值），這裡不要再自己做一層。
 // 2026-12-10 版面依 Jesse 選的設計稿 docs/mockups/01-classic.html：效能核心一排寬卡、節能核心一排窄卡，
 //   卡上原本放溫度的位置改放各核時脈（SMC 的溫度感測器對不到個別核心）。
+// 2026-12-14 M5 Air（無風扇）10 核全速燒 10 分鐘實測（時間都從開始燒算）：約 1.5 分鐘起偶爾有一兩秒掉到 3.9～4.3 GHz，
+//   平均仍在上限 4.46 GHz 的 97% 以上；約 7 分 40 秒起 15 秒平均掉到 97% 以下（多在 4.1～4.3 GHz，CPU 約 15 W、
+//   效能核心均溫 96 °C、最高 102 °C），這時 NSProcessInfo.thermalState 仍是 Nominal；約 8 分 26 秒才變 Fair，
+//   之後時脈沒有再往下掉。所以熱狀態比持續降頻晚約 45 秒，「降頻中」改用時脈 ÷ 上限判斷
+//   （core/src/engine.rs 的 throttle_ratio，15 秒平均；逐秒判斷重播那次紀錄會切換 60 多次，15 秒平均 3 次），
+//   熱狀態膠囊只寫狀態、不宣稱「會限制效能」。notify 的 com.apple.system.thermalpressurelevel（0～4）
+//   與 thermalState 同一秒從 0 變 1，沒有多提供資訊，所以沒加。
+// 2026-12-14 下午插電再燒兩次（同一台 M5 Air）：第一次從涼機燒 9 分鐘，15 秒平均最低只到 97.6%，完全沒觸發，
+//   一兩秒的掉頻（33 次，最低 4.0 GHz）都被平均濾掉；熱狀態第 8 分 58 秒才變 Fair。緊接著再燒 8 分鐘，
+//   第 220 秒觸發，但 230 秒熄了一秒又亮，之後穩定在 91%～95%（約 4.08 GHz、CPU 約 12 W）。
+//   所以 throttle_ratio 加了遲滯（低於 97% 開始、回到 98% 以上才結束）。同一顆晶片每次燒機差很多，別拿單次的時間點當規格。
+// 待 M4 驗證：規則假設涼的時候全核跑滿能到 p_max_mhz（M5 是 4459～4464 MHz）；全核上限比單核低的晶片
+//   會一跑滿就顯示「降頻中」。低耗電模式下也會被判成降頻（沒測）。
 // #endregion
