@@ -1,8 +1,9 @@
 //! 連接埠頁：每個實體埠（USB-C、MagSafe 等）一張卡片：連線狀態、正在用的傳輸、充電器協商或對外供電、插著的 USB 裝置；
 //! 下面列出已連線的藍牙裝置與電量。埠來自 IORegistry（IOPort、IOUSBHostDevice），對外供電來自電池的 PowerOutDetails
 //! （只有筆電有），每秒更新；藍牙來自 system_profiler，約每 15 秒更新（巧控配件的電量另外從 IORegistry 補）。
+//! 藍牙下面是「麥克風與相機」：哪些 App 在用麥克風、在播聲音，相機有沒有在用（CoreAudio、CoreMediaIO，每秒更新）。
 
-use osview_model::{BluetoothDevice, DisplayInfo, PortDisplay, PortInfo, Snapshot, UsbDevice};
+use osview_model::{AvUsage, BluetoothDevice, DisplayInfo, PortDisplay, PortInfo, Snapshot, UsbDevice};
 use skia_safe::{Canvas, Rect};
 
 use crate::format;
@@ -135,6 +136,11 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
         draw_bluetooth(c, Rect::new(a.left, list_top, a.left + a.width() * 0.5, a.bottom), devices);
         bt_end = list_top + 24.0 + devices.len().max(1) as f32 * BT_ROW_H;
     }
+    // 藍牙下面接「麥克風與相機」
+    if let Some(av) = &s.av {
+        let top = if s.bluetooth.is_some() { bt_end + 10.0 } else { list_top };
+        bt_end = draw_av(c, a.left, top, a.width() * 0.5, av);
+    }
     let mut disp_end = list_top;
     if !s.displays.is_empty() {
         draw_displays(c, Rect::new(a.left + a.width() * 0.54, list_top, a.right, a.bottom), &s.displays);
@@ -146,6 +152,7 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
         ("資料來源".to_string(), "IORegistry（IOPort、IOUSBHostDevice）".to_string()),
         ("藍牙、螢幕".to_string(), "system_profiler，約每 15 秒更新".to_string()),
         ("藍牙電量".to_string(), "system_profiler＋IORegistry".to_string()),
+        ("麥克風、相機".to_string(), "CoreAudio、CoreMediaIO（只看狀態）".to_string()),
         ("充電器".to_string(), "USB-PD 協商的上限，不是實際用量".to_string()),
         ("對外供電".to_string(), if s.battery.is_some() { "電池的 PowerOutDetails".to_string() } else { "這台讀不到".to_string() }),
     ];
@@ -163,6 +170,32 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot) {
 const BT_ROW_H: f32 = 50.0;
 /// 螢幕清單每台螢幕佔的高度。
 const DISPLAY_ROW_H: f32 = 70.0;
+
+/// 在 left、top 畫「麥克風與相機」：每台相機一列（使用中用警告色），再一列麥克風、一列播放聲音；回傳畫到的最底下 y。
+fn draw_av(c: &Canvas, left: f32, top: f32, width: f32, av: &AvUsage) -> f32 {
+    gfx::label(c, "麥克風與相機", left, top, 12.0, theme::TEXT_DIM);
+    let row = |c: &Canvas, y: f32, label: &str, value: &str, color: skia_safe::Color| {
+        gfx::text(c, label, left, y, 13.0, theme::TEXT_SOFT, Face::Ui, TextAlign::Left);
+        let face = gfx::face_for(value, false);
+        gfx::text(c, &ellipsize(value, 13.0, face, width - 76.0), left + 76.0, y, 13.0, color, face, TextAlign::Left);
+    };
+    let mut y = top + 24.0;
+    for (name, running) in &av.cameras {
+        let state = if *running { "使用中" } else { "沒在用" };
+        row(c, y, "相機", &format!("{name}　{state}"), if *running { theme::WARN } else { theme::TEXT_DIM });
+        y += AV_ROW_H;
+    }
+    let list = |apps: &[String], none: &str| if apps.is_empty() { none.to_string() } else { apps.join("、") };
+    let mic_color = if av.mic_apps.is_empty() { theme::TEXT_DIM } else { theme::WARN };
+    row(c, y, "麥克風", &list(&av.mic_apps, "沒有程式在用"), mic_color);
+    y += AV_ROW_H;
+    let play_color = if av.playing_apps.is_empty() { theme::TEXT_DIM } else { theme::TEXT };
+    row(c, y, "播放聲音", &list(&av.playing_apps, "沒有程式在播"), play_color);
+    y + AV_ROW_H - 6.0
+}
+
+/// 「麥克風與相機」每列的高度。
+const AV_ROW_H: f32 = 22.0;
 
 /// 【行為】藍牙電量的顏色：20% 以下警告色、10% 以下危險色，其他用藍牙區塊的藍色。
 fn battery_color(percent: f32) -> skia_safe::Color {

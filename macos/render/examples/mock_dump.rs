@@ -151,6 +151,7 @@ fn main() {
                 PortPower { index: 2, watts: 1.87, volts: 5.0, amps: 0.364, limit_w: Some(15.0), devices: vec!["iPhone".into()] },
             ],
         }),
+        av: Some(AvUsage { mic_apps: vec!["FaceTime".into()], playing_apps: vec!["FaceTime".into(), "Music".into()], cameras: vec![("FaceTime HD 相機".into(), true)] }),
         sleep_blockers: vec![SleepBlocker { app: "Music".into(), pid: 812, kind: "阻止系統睡眠".into(), reason: "Playing audio".into(), seconds: Some(1520.0) }],
         apps: Some(AppsSample {
             apps: vec![

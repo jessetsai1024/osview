@@ -298,6 +298,7 @@ impl Engine {
             bandwidth,
             apps,
             sleep_blockers: sensors.map(|s| s.sleep_blockers.clone()).unwrap_or_default(),
+            av: sensors.map(|s| s.av.clone()),
             ports,
             bluetooth: sensors.and_then(|s| s.bluetooth.clone()),
             media,

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use objc2_foundation::NSProcessInfo;
 
+use crate::avuse;
 use crate::battery::BatteryReader;
 use crate::bluetooth::{self, BLUETOOTH_INTERVAL};
 use crate::displays;
@@ -18,7 +19,7 @@ use crate::procs::ProcTracker;
 use crate::smc::{Key, Smc};
 use crate::sys;
 use osview_model::{
-    AppsSample, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, DisplayInfo, MediaSample, PortInfo, SmartInfo, TempPair,
+    AppsSample, AvUsage, BandwidthSample, BandwidthUnit, BatterySample, BluetoothDevice, DisplayInfo, MediaSample, PortInfo, SmartInfo, TempPair,
     SleepBlocker, ThermalState, WifiInfo,
 };
 
@@ -77,6 +78,8 @@ pub(crate) struct SensorReadings {
     pub wifi: Option<WifiInfo>,
     /// 正在阻止睡眠的 App。
     pub sleep_blockers: Vec<SleepBlocker>,
+    /// 麥克風、播放聲音與相機的使用狀況。
+    pub av: AvUsage,
 }
 
 /// 開好的 SMC 與挑好的鍵。
@@ -200,6 +203,7 @@ impl SensorHub {
             },
             wifi: wifi::read_wifi(),
             sleep_blockers: sleep::read_sleep_blockers(),
+            av: avuse::read_av_usage(),
         };
         // 電池的 USB-C 供電清單補上插著的裝置名稱（PortIndex 對上 Port-USB-C@N）
         if let Some(b) = &mut r.battery {

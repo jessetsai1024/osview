@@ -392,9 +392,14 @@ fn build_items(s: &Snapshot) -> Vec<SideItem> {
         }));
         let h = hist(s, keys::PORTS_OUT);
         let peak = h.as_ref().map_or(0.0, |v| v.iter().filter(|x| !x.is_nan()).fold(0.0f32, |m, &x| m.max(x)));
-        list.push(SideItem { alert: None, page: PageRef::new(PageKind::Ports, ""), name: "連接埠".into(),
+        // 有程式在用麥克風或相機時，第三行改成提示並亮警告色
+        let capture = s.av.as_ref().filter(|v| v.capturing()).map(|v| match v.mic_apps.first() {
+            Some(app) => format!("麥克風使用中：{app}"),
+            None => "相機使用中".to_string(),
+        });
+        list.push(SideItem { alert: capture.as_ref().map(|_| theme::WARN), page: PageRef::new(PageKind::Ports, ""), name: "連接埠".into(),
             sub: format!("已連接 {connected}／{}", s.ports.len()),
-            value: if what.is_empty() { "沒有接東西".to_string() } else { what.join("・") },
+            value: capture.unwrap_or_else(|| if what.is_empty() { "沒有接東西".to_string() } else { what.join("・") }),
             color: pages::ports::COLOR, history: h, max: format::nice_max(peak as f64 * 1.2, 5.0) as f32 });
     }
     list

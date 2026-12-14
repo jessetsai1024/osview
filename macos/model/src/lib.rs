@@ -150,6 +150,8 @@ pub struct Snapshot {
     pub apps: Option<AppsSample>,
     /// 正在阻止睡眠的 App（電源斷言）；沒有時是空的。每秒更新一次。
     pub sleep_blockers: Vec<SleepBlocker>,
+    /// 麥克風、播放聲音與相機的使用狀況；感測器還沒讀過時是 None。每秒更新一次。
+    pub av: Option<AvUsage>,
     /// 實體連接埠（USB-C、MagSafe 等），依種類與編號排序；讀不到時是空的。每秒更新一次。
     pub ports: Vec<PortInfo>,
     /// 已連線的藍牙裝置與電量；還沒讀過或讀不到時 None，沒有已連線裝置時是空的。約每 15 秒更新一次。
@@ -647,6 +649,24 @@ pub struct BluetoothBattery {
     pub part: String,
     /// 電量（%）。
     pub percent: f32,
+}
+
+/// 麥克風、播放聲音與相機的使用狀況（CoreAudio 行程物件與 CoreMediaIO，不需權限）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AvUsage {
+    /// 正在用麥克風（任何音訊輸入裝置）的 App 名稱，依名稱排序、不重複；沒有時空的。
+    pub mic_apps: Vec<String>,
+    /// 正在播放聲音的 App 名稱，依名稱排序、不重複；沒有時空的。
+    pub playing_apps: Vec<String>,
+    /// 每台相機的（名稱, 是否有程式在用）；沒有相機時空的。系統不告訴我們是哪個程式在用。
+    pub cameras: Vec<(String, bool)>,
+}
+
+impl AvUsage {
+    /// 有沒有程式正在用麥克風或任何一台相機（側欄用醒目色提示）。
+    pub fn capturing(&self) -> bool {
+        !self.mic_apps.is_empty() || self.cameras.iter().any(|c| c.1)
+    }
 }
 
 /// 一個正在阻止睡眠的電源斷言（IOPMCopyAssertionsByProcess）。
