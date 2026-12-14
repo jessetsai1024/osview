@@ -128,9 +128,6 @@ const GROUPS: [(&str, Option<&str>); 5] = [
     ("Interrupt Statistics (by index)", Some("ane 0")),
 ];
 
-/// ane 0 中斷次數的群組（單獨訂閱用來判斷這台機器訂不訂得到）。
-const ANE_IRQ_GROUP: [(&str, Option<&str>); 1] = [("Interrupt Statistics (by index)", Some("ane 0"))];
-
 /// 是不是 ane 0 的中斷次數頻道。
 fn is_ane_irq(group: &str, subgroup: &str, name: &str) -> bool {
     group == "Interrupt Statistics (by index)" && subgroup == "ane 0" && name.trim() == "First Level Interrupt Handler Count"
@@ -152,11 +149,6 @@ impl Reporter {
     /// 【行為】訂閱 GROUPS 裡存在的頻道（裁到只剩 wanted 的），並取第一份樣本。一個要的頻道都沒有、或訂閱失敗時回 None。
     pub fn new(tables: FreqTables) -> Option<Reporter> {
         Self::with_groups(tables, &GROUPS)
-    }
-
-    /// 【行為】這台機器訂不訂得到 ane 0 的中斷次數（M4 可以；M5 列得出頻道但訂閱時會被丟掉）。會建一個臨時訂閱，約數毫秒。
-    pub fn ane_irq_available() -> bool {
-        Self::with_groups(FreqTables::default(), &ANE_IRQ_GROUP).is_some()
     }
 
 
@@ -467,8 +459,7 @@ mod tests {
         eprintln!("{reading:?}");
         assert!(roles.len() <= 20, "裁頻道沒有生效：{}", roles.len());
         assert!(roles.contains(&Role::Gpu) && roles.iter().any(|r| matches!(r, Role::GpuEnergy(_))));
-        // M4 主訂閱有 ane 0 中斷；M5 沒有，要靠 pmp.rs 的 PMP 訂閱
-        assert_eq!(roles.contains(&Role::AneIrq), Reporter::ane_irq_available());
+        // M4 主訂閱有 ane 0 中斷、M5 沒有；兩台的 ANE 主要數字都改用 pmp.rs，所以這裡不檢查
         assert!(reading.gpu_watts.is_some() && reading.p_cluster_mhz.is_some());
     }
 

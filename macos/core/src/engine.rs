@@ -223,10 +223,13 @@ impl Engine {
             self.rec.push(keys::nic_recv(&n.key), n.recv_bps as f32);
         }
         let gpu = self.sample_gpu(io.as_ref(), sensors);
-        // ANE：主訂閱的 ane 0 中斷次數（M4）優先，沒有時用感測器執行緒每秒讀的 PMP 記憶體取樣數（M5）
-        let irq = io.as_ref().and_then(|r| r.ane_per_sec).map(|v| AneSample { activity: v, source: AneSource::Interrupts });
-        let traffic = sensors.and_then(|s| s.ane_active_percent).map(|v| AneSample { activity: v, source: AneSource::ActiveTime });
-        let ane = irq.or(traffic);
+        // ANE：感測器執行緒每秒讀的 PMP 時間比例優先（M4、M5 都有），中斷次數（M4）附在旁邊；讀不到 PMP 時才用中斷次數
+        let irq = io.as_ref().and_then(|r| r.ane_per_sec);
+        let ane = match (sensors.and_then(|s| s.ane_active_percent), irq) {
+            (Some(p), _) => Some(AneSample { activity: p, source: AneSource::ActiveTime, interrupts_per_sec: irq }),
+            (None, Some(v)) => Some(AneSample { activity: v, source: AneSource::Interrupts, interrupts_per_sec: Some(v) }),
+            (None, None) => None,
+        };
         if let Some(a) = &ane {
             self.rec.push_str(keys::ANE_ACTIVITY, a.activity);
         }

@@ -52,6 +52,8 @@ pub(crate) struct UnitBandwidth {
     pub clipped: bool,
     /// 這段時間有流量（至少最低一檔）的取樣次數，每秒最多約 TICKS_PER_SEC。
     pub ticks_per_sec: f32,
+    /// 這段時間流量高於最低一檔的取樣次數（每秒）；單元只開著待命時會一直落在最低一檔，這個數字不算它。
+    pub busy_ticks_per_sec: f32,
 }
 
 /// 一次 PMP 取樣的結果（這次與上次之間）。
@@ -70,9 +72,12 @@ pub(crate) struct PmpReading {
 }
 
 impl PmpReading {
-    /// Neural Engine 這段時間有在讀寫記憶體的時間比例（%，ANE0 有流量的取樣數 ÷ 取樣頻率，最多 100）；沒有這個單元時 None。
+    /// Neural Engine 這段時間在大量讀寫記憶體的時間比例（%，ANE0 流量高於最低一檔的取樣數 ÷ 取樣頻率，最多 100）；
+    ///   沒有這個單元時 None。只開著待命時是 0；M4 實測跟 powermetrics 的 ANE 耗電成正比。
+    /// 【設計備註】刻意不用 active_percent：Neural Engine 做完工作後會開著待命好幾秒，那段時間流量一直落在最低一檔，
+    ///   算進去的話只要有一點工作就一直是 100%。
     pub fn ane_active_percent(&self) -> Option<f32> {
-        self.active_percent("ANE0")
+        self.units.iter().find(|u| u.name == "ANE0").map(|u| (u.busy_ticks_per_sec as f64 / TICKS_PER_SEC * 100.0).min(100.0) as f32)
     }
 
     /// 某個單元這段時間有在讀寫記憶體的時間比例（%，有流量的取樣數 ÷ 取樣頻率，最多 100）；沒有這個單元時 None。
@@ -231,11 +236,14 @@ impl PmpReader {
                 self.plans.clear();
                 return None;
             }
-            let (mut sum, mut active, mut top) = (0f64, 0f64, 0f64);
+            let (mut sum, mut active, mut busy, mut top) = (0f64, 0f64, 0f64, 0f64);
             for (s, bin) in plan.bins.iter().enumerate() {
                 let r = unsafe { IOReportStateGetResidency(ch, s as i32) }.max(0) as f64;
                 sum += r * bin;
                 active += r;
+                if s > 0 {
+                    busy += r;
+                }
                 if s + 1 == plan.bins.len() {
                     top = r;
                 }
@@ -249,6 +257,7 @@ impl PmpReader {
                     gbps,
                     clipped,
                     ticks_per_sec: (active / seconds) as f32,
+                    busy_ticks_per_sec: (busy / seconds) as f32,
                 }),
                 Role::Total => {
                     out.total_gbps = Some(gbps);
@@ -347,5 +356,10 @@ mod tests {
 //   - 單元：E 核心限速 1／5／15 GB/s 時 EACC0 增加 0.91／4.77／13.1（準）；P 核心忙等 2 GB/s 時 PACC0 1.94（準）、
 //     8 GB/s 時只有 4.48（原因不明，猜是 16 MB L2 吃掉一部分）；不限速時 PACC0 卡在 32。單元用 AF BW、總量用 DCS AMCC。
 //     DCS 的 EACC0 比 AF 低（15 GB/s 時 10.9 vs 13.1），猜是命中晶片快取沒到 DRAM，沒驗證。
+// 2026-12-14 M4 Mac mini 的取樣頻率：AMCC 每秒 4451～4461 次（M5 是 4395～4417），TICKS_PER_SEC 4400 兩台都能用。
+// 2026-12-14 M4 跟 sudo powermetrics 的 ANE Power 對照（Vision 圖片分類，忙 0.1／0.25／0.5／全速）：
+//   ANE0 全部檔位的時間比例一律約 100%，停工後 ANE 耗電只剩 7 mW 仍顯示 100% 約 5 秒（開著待命，流量落在最低一檔 1 GB/s）。
+//   去掉最低檔後是 3／9／17.5／47%，ANE 耗電約 25／66／140／400 mW，比值穩定在 7～8，所以 ane_active_percent 改成去掉最低檔。
+//   媒體引擎（AVE／AVD／MSR）仍用 active_percent，有沒有同樣的待命問題沒驗證。
 // 2026-12-13 單元名只驗證過 EACC0／PACC0（CPU 叢集）、AGX（GPU）、ANE0、ANS（SSD 控制器）；ISP、DISP、AVE 等是依名稱推測。
 // #endregion

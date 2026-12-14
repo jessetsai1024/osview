@@ -452,10 +452,10 @@ pub struct GpuSample {
 /// Neural Engine 活動量的資料來源；不同晶片拿得到的不一樣，數字的意義與大小也不同，不能互相比較。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AneSource {
-    /// IOReport「ane 0」的中斷次數（M4 等）：閒置 0，跑 AI 時每秒數百到上千。
+    /// IOReport「ane 0」的中斷次數：閒置 0，跑 AI 時每秒數百到上千。只在讀不到 PMP 時當主要數字。
     Interrupts,
-    /// 有在讀寫記憶體的時間比例（%，M5，ane 0 訂閱不到時）：IOReport PMP「AF BW」的 ANE0 RD+WR 有流量的取樣數
-    /// ÷ PMP 每秒取樣次數（約 4400）。閒置 0%，一直在跑時接近 100%。不等於使用率（Apple 不公開）。
+    /// 大量讀寫記憶體的時間比例（%，所有晶片優先用這個）：IOReport PMP「AF BW」的 ANE0 RD+WR 流量高於最低一檔的取樣數
+    /// ÷ PMP 每秒取樣次數（約 4400）。閒置與只開著待命時 0%；M4 實測跟 ANE 耗電成正比。不等於使用率（Apple 不公開）。
     ActiveTime,
 }
 
@@ -466,6 +466,8 @@ pub struct AneSample {
     pub activity: f32,
     /// 數字的來源。
     pub source: AneSource,
+    /// 每秒中斷次數（ane 0）；訂不到這個頻道的晶片（例如 M5）是 None。source 是 Interrupts 時跟 activity 相同。
+    pub interrupts_per_sec: Option<f32>,
 }
 
 impl AneSample {

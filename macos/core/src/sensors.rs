@@ -12,7 +12,6 @@ use crate::displays;
 use crate::sleep;
 use crate::smart::{self, SMART_INTERVAL};
 use crate::wifi;
-use crate::ioreport::Reporter;
 use crate::pmp::PmpReader;
 use crate::ports;
 use crate::procs::ProcTracker;
@@ -58,7 +57,7 @@ pub(crate) struct SensorReadings {
     pub threads: Option<u32>,
     /// 電池（溫度已從 SMC 補上）；沒有電池時 None。
     pub battery: Option<BatterySample>,
-    /// Neural Engine 有在讀寫記憶體的時間比例（%，只在訂不到 ane 0 中斷的晶片，例如 M5）；其他晶片或第一次讀時 None。
+    /// Neural Engine 在大量讀寫記憶體的時間比例（%，PMP ANE0 去掉最低一檔，所有晶片都算）；沒有 PMP 或第一次讀時 None。
     pub ane_active_percent: Option<f32>,
     /// 記憶體頻寬（PMP）；沒有 PMP 或第一次讀時 None。
     pub bandwidth: Option<BandwidthSample>,
@@ -103,8 +102,8 @@ struct SmcState {
 pub(crate) struct SensorHub {
     smc: Mutex<Option<SmcState>>,
     battery: Mutex<Option<BatteryReader>>,
-    /// PMP 頻寬訂閱與「這台訂不訂得到 ane 0 中斷」（訂得到時 ANE 不用 PMP 的數字）。
-    pmp: Mutex<(Option<PmpReader>, bool)>,
+    /// PMP 頻寬訂閱（記憶體頻寬、媒體引擎、Neural Engine 活動時間都從這裡來）。
+    pmp: Mutex<Option<PmpReader>>,
     procs: Mutex<ProcTracker>,
     /// 最近一次讀藍牙的時刻與結果。
     bluetooth: Mutex<(Option<Instant>, Option<Vec<BluetoothDevice>>)>,
@@ -119,7 +118,7 @@ pub(crate) struct SensorHub {
 impl SensorHub {
     /// 建立尚未開啟 SMC 的空殼。
     pub fn new() -> SensorHub {
-        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new((None, true)), procs: Mutex::new(ProcTracker::new()), bluetooth: Mutex::new((None, None)), displays: Mutex::new((None, Vec::new())), smart: Mutex::new((None, None)), opened: Mutex::new(false), latest: Mutex::new(None) }
+        SensorHub { smc: Mutex::new(None), battery: Mutex::new(None), pmp: Mutex::new(None), procs: Mutex::new(ProcTracker::new()), bluetooth: Mutex::new((None, None)), displays: Mutex::new((None, Vec::new())), smart: Mutex::new((None, None)), opened: Mutex::new(false), latest: Mutex::new(None) }
     }
 
     /// 【行為】開 SMC 並列出所有鍵一次，挑出要讀的溫度鍵（Tp、Te、Tg、Tm 開頭、型別 "flt "、當下讀值在 10～130 °C）
@@ -133,7 +132,7 @@ impl SensorHub {
         }
         *opened = true;
         *self.battery.lock().unwrap() = BatteryReader::open();
-        *self.pmp.lock().unwrap() = (PmpReader::open(), Reporter::ane_irq_available());
+        *self.pmp.lock().unwrap() = PmpReader::open();
         let Some(smc) = Smc::open() else { return };
         let names = smc.keys();
         let pick = |prefix: &str| -> Vec<Key> {
@@ -213,11 +212,8 @@ impl SensorHub {
         }
         {
             let mut pmp = self.pmp.lock().unwrap();
-            let irq = pmp.1;
-            if let Some(p) = pmp.0.as_mut().and_then(PmpReader::sample) {
-                if !irq {
-                    r.ane_active_percent = p.ane_active_percent();
-                }
+            if let Some(p) = pmp.as_mut().and_then(PmpReader::sample) {
+                r.ane_active_percent = p.ane_active_percent();
                 r.media = match (p.active_percent("AVE"), p.active_percent("AVD")) {
                     (Some(encode), Some(decode)) => Some(MediaSample {
                         encode,

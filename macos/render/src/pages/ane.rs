@@ -34,6 +34,10 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, ane: &AneSample, frac: f32, time:
             AneSource::ActiveTime => "讀寫記憶體的時間比例（PMP ANE0）",
         }.to_string()),
     ];
+    let mut spec = spec;
+    if let (AneSource::ActiveTime, Some(i)) = (ane.source, ane.interrupts_per_sec) {
+        spec.push(("中斷次數".to_string(), format!("{i:.0} 次/秒")));
+    }
     let spec_h = 28.0 + spec.len() as f32 * 21.0 - 4.0;
     let bottom_h = 52f32.max(spec_h);
     let note_h = 44.0;
@@ -61,8 +65,8 @@ pub fn draw(c: &Canvas, a: Rect, s: &Snapshot, ane: &AneSample, frac: f32, time:
             "閒置時是 0，跑影像辨識、語音、Apple Intelligence 這類 AI 工作時會升到每秒數百到上千次。",
         ),
         AneSource::ActiveTime => (
-            "Apple 沒有公開 Neural Engine 的使用率，這顆晶片也讀不到它的中斷次數。這裡畫的是它有在讀寫記憶體的時間比例：",
-            "閒置時是 0%，跑影像辨識、語音、Apple Intelligence 這類 AI 工作時會升到接近 100%。它不等於使用率：100% 只代表一直有資料進出。",
+            "Apple 沒有公開 Neural Engine 的使用率。這裡畫的是它在大量讀寫記憶體的時間比例（只開著待命的時間不算）：",
+            "閒置時是 0%，跑影像辨識、語音、Apple Intelligence 這類 AI 工作時會升高，在 M4 上實測跟它的耗電成正比。它不等於使用率。",
         ),
     };
     gfx::text(c, line1, a.left, ny, 12.0, theme::TEXT_DIM, Face::Ui, TextAlign::Left);
